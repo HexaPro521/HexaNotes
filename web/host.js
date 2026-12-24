@@ -120,14 +120,16 @@ export function take_error() {
 
 const incoming = [];
 let current;
+// Kept here because the browser may discard an unused element while its dialog is open.
+let input;
 
 export function pick(accept) {
-  const input = document.createElement("input");
+  input = document.createElement("input");
   input.type = "file";
   input.multiple = true;
   input.accept = accept;
-  input.onchange = async () => {
-    for (const file of input.files) {
+  input.onchange = async (e) => {
+    for (const file of e.target.files) {
       try {
         incoming.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
       } catch (e) {
