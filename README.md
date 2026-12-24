@@ -117,7 +117,7 @@ Set `HEXANOTES_DATA_DIR` to keep the data somewhere else.
 
 ## Graphics
 
-The app draws with DirectX 12 on Windows, Metal on macOS and Vulkan on Linux. Without a
+The app draws with DirectX 12 on Windows (Vulkan in the 32-bit version), Metal on macOS and Vulkan on Linux. Without a
 suitable graphics card it falls back to OpenGL, and then to drawing in software. `F1` shows
 what is in use. To choose yourself, set `HEXANOTES_GRAPHICS` to `directx`, `metal`,
 `vulkan`, `opengl` or `software` (whichever exist on your system).

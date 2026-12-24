@@ -6,6 +6,7 @@ use eframe::{egui, wgpu};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The app's folder in the usual place for app data.
 const FOLDER: &str = if cfg!(target_os = "linux") { "hexanotes" } else { "HexaNotes" };
@@ -37,7 +38,10 @@ enum Graphics {
 }
 
 impl Graphics {
-    const ORDER: &[Self] = if cfg!(windows) {
+    const ORDER: &[Self] = if cfg!(all(windows, target_pointer_width = "32")) {
+        // wgpu 30 can't create DirectX 12 pipelines in 32-bit programs.
+        &[Self::Vulkan, Self::OpenGl]
+    } else if cfg!(windows) {
         &[Self::DirectX, Self::Vulkan, Self::OpenGl, Self::Software]
     } else if cfg!(target_os = "macos") {
         &[Self::Metal, Self::OpenGl]
@@ -146,10 +150,13 @@ fn run() -> files::Result<()> {
         ..Default::default()
     };
     graphics.apply(&mut options);
-    let result = eframe::run_native(
+    let started = Arc::new(AtomicBool::new(false));
+    let starting = started.clone();
+    let start = move || eframe::run_native(
         "HexaNotes",
         options,
         Box::new(move |cc| {
+            starting.store(true, Ordering::Relaxed);
             let mut app = app::App::new(&cc.egui_ctx, store, Platform::new(dir));
             app.graphics = match &cc.wgpu_render_state {
                 Some(state) => {
@@ -165,8 +172,15 @@ fn run() -> files::Result<()> {
             Ok(Box::new(app))
         }),
     );
+    // Faulty graphics drivers can also cause a panic instead of an error.
+    let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(start)) {
+        Ok(result) => result.map_err(|e| e.to_string()),
+        Err(panic) if started.load(Ordering::Relaxed) => std::panic::resume_unwind(panic),
+        Err(_) => Err("the graphics could not be started".to_owned()),
+    };
     drop(lock);
     if result.is_err()
+        && !started.load(Ordering::Relaxed)
         && let Some(next) = graphics.next()
     {
         // Windows can only be opened once per process, so trying again takes a new one.
