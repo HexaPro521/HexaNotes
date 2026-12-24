@@ -30,6 +30,9 @@ cargo run --release
 
 The result, `target\release\hexanotes.exe`, is a single file you can put anywhere.
 
+For 32-bit Windows, run `rustup target add i686-pc-windows-msvc` once and build with
+`--target i686-pc-windows-msvc`.
+
 ## Linux and macOS
 
 `cargo run --release` works there as well. On Debian and Ubuntu, building needs
@@ -38,7 +41,7 @@ The result, `target\release\hexanotes.exe`, is a single file you can put anywher
 GitHub Actions builds the downloads (`.github/workflows/desktop.yml`) for each `v*` tag and
 each `ci/*` branch, starts them, and keeps the result as artifacts of the run:
 
-- **Linux** (64-bit Intel/AMD, Ubuntu 22.04 or equally recent): a `.deb`, or a `.tar.gz` with
+- **Linux** (64-bit and 32-bit Intel/AMD, and 32-bit ARMv7; Ubuntu 22.04 or equally recent): a `.deb`, or a `.tar.gz` with
   an `install.sh` for other distributions.
 - **macOS** 11 or later, Intel and Apple silicon: a `.dmg`. The app isn't notarized by Apple,
   so the first start has to be allowed in **System Settings > Privacy & Security**.
