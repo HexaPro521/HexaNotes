@@ -280,7 +280,7 @@ fn help(ui: &mut Ui) -> bool {
             ("Tab / Shift+Tab", "Indent / outdent list items"),
             ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
         ] {
-            ui.label(RichText::new(keys).monospace().size(12.5));
+            ui.label(RichText::new(crate::theme::shortcut(keys)).monospace().size(12.5));
             ui.label(what);
             ui.end_row();
         }

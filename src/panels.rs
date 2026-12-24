@@ -6,7 +6,7 @@ use crate::edit::{self, Line};
 use crate::markdown;
 use crate::platform::is_touch;
 use crate::store::{Notebook, Sort, Summary, View};
-use crate::theme::bold;
+use crate::theme::{bold, shortcut};
 use chrono::{Datelike, Local, TimeZone};
 use eframe::egui::{
     self, Align, Align2, Button, Color32, FontId, Frame, Id, Key, Label, Layout, Margin, Popup, Response,
@@ -65,7 +65,7 @@ impl App {
 
             section(ui, "Notebooks", |ui| {
                 let add = ui.add(Button::new("+").frame_when_inactive(false));
-                if add.on_hover_text("New notebook (Ctrl+Shift+N)").clicked() {
+                if add.on_hover_text(shortcut("New notebook (Ctrl+Shift+N)")).clicked() {
                     self.actions.push(Action::Ask(Dialog::new_notebook(None)));
                 }
             });
@@ -174,7 +174,7 @@ impl App {
                     if ui.add_enabled(self.sidebar.trash > 0, button).clicked() {
                         self.actions.push(Action::Ask(Dialog::EmptyTrash));
                     }
-                } else if ui.button("New").on_hover_text("New note (Ctrl+N)").clicked() {
+                } else if ui.button("New").on_hover_text(shortcut("New note (Ctrl+N)")).clicked() {
                     self.actions.push(Action::New);
                 }
                 ui.menu_button("Sort", |ui| {
@@ -390,7 +390,7 @@ impl App {
                     [(Mode::Read, "Read"), (Mode::Split, "Split"), (Mode::Edit, "Edit")]
                 {
                     let button = ui.selectable_label(mode == m, name);
-                    if button.on_hover_text("Ctrl+M switches between these").clicked() {
+                    if button.on_hover_text(shortcut("Ctrl+M switches between these")).clicked() {
                         actions.push(Action::Mode(m));
                     }
                 }
@@ -539,7 +539,7 @@ impl App {
             for group in groups {
                 for (label, tip, format) in group {
                     let button = Button::new(label).frame_when_inactive(false);
-                    if ui.add(button).on_hover_text(tip).clicked() {
+                    if ui.add(button).on_hover_text(shortcut(tip)).clicked() {
                         chosen.push(Action::Format(format));
                     }
                 }

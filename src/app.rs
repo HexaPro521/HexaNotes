@@ -183,13 +183,13 @@ impl App {
         };
         if app.store.setting("welcomed").is_none() {
             let text = if crate::platform::is_touch() {
-                include_str!("welcome_touch.md")
+                include_str!("welcome_touch.md").to_owned()
             } else {
-                include_str!("welcome.md")
+                crate::theme::shortcut(include_str!("welcome.md"))
             };
             let created = app
                 .store
-                .create_note(None, "Welcome to HexaNotes", text)
+                .create_note(None, "Welcome to HexaNotes", &text)
                 .and_then(|_| app.store.set_setting("welcomed", "1"));
             app.check(created);
         }

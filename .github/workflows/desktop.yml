@@ -1,0 +1,57 @@
+# Builds and tests the Linux and macOS downloads. Windows, Android and the website are
+# built by tools/release.ps1.
+name: Linux and macOS
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    branches: ["ci/**"] # For trying out changes.
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04 # The oldest one, so that the result runs on older systems too.
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev pkg-config xvfb imagemagick
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: bash packaging/linux.sh
+      - name: Install and start it
+        run: |
+          sudo apt-get install -yq ./dist/release/*.deb
+          ldd /usr/bin/hexanotes
+          xvfb-run -a -s "-screen 0 1280x800x24" bash packaging/smoke.sh hexanotes import -window root
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux
+          path: dist/
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - run: bash packaging/macos.sh
+      - name: Start it from the disk image
+        run: |
+          hdiutil attach -quiet -mountpoint /tmp/hexanotes dist/release/*.dmg
+          lipo -info /tmp/hexanotes/HexaNotes.app/Contents/MacOS/hexanotes
+          bash packaging/smoke.sh /tmp/hexanotes/HexaNotes.app/Contents/MacOS/hexanotes screencapture -x
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos
+          path: dist/

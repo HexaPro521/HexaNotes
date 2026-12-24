@@ -35,8 +35,8 @@ pub fn install(ctx: &Context) {
     });
 }
 
-/// Browsers draw whatever these fonts lack with the fonts of the device.
-#[cfg(target_arch = "wasm32")]
+/// Embeds the text fonts, so the app looks the same everywhere. Fonts of the device fill the gaps.
+#[cfg(not(windows))]
 fn install_fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     let bold = FontFamily::Name("bold".into());
@@ -54,7 +54,7 @@ fn install_fonts(ctx: &Context) {
 }
 
 /// Puts the Windows fonts ahead of the built-in ones, which remain as fallback.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(windows)]
 fn install_fonts(ctx: &Context) {
     let windows = std::env::var_os("WINDIR")
         .map_or_else(|| "C:\\Windows".into(), std::path::PathBuf::from);
@@ -167,4 +167,13 @@ fn visuals(dark: bool) -> Visuals {
     }
     w.noninteractive.bg_stroke = Stroke::new(1.0, hex(p.line));
     v
+}
+
+/// The name of a shortcut on this system, given its name on Windows.
+pub fn shortcut(keys: &str) -> String {
+    if cfg!(target_os = "macos") {
+        keys.replace("Ctrl", "Cmd").replace("Alt", "Option")
+    } else {
+        keys.to_owned()
+    }
 }

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=HexaNotes
+Comment=Markdown note-taking app
+Exec=hexanotes
+Icon=hexanotes
+Terminal=false
+Categories=Office;Utility;
+Keywords=notes;markdown;
+StartupWMClass=hexanotes

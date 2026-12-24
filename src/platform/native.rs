@@ -43,7 +43,9 @@ impl Platform {
 
     /// Makes the images in a note available, returning the prefix for their links.
     pub fn image_base(&mut self, _ctx: &Context, _body: &str) -> String {
-        format!("file:///{}/", self.data.display().to_string().replace('\\', "/"))
+        let path = self.data.display().to_string();
+        let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
+        format!("file:///{}/", path.trim_start_matches('/'))
     }
 
     // ---- files ----
@@ -150,7 +152,14 @@ impl Platform {
     }
 
     pub fn open_data_folder(&self) -> Result<()> {
-        std::process::Command::new("explorer").arg(&self.data).spawn()?;
+        let opener = if cfg!(windows) {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(opener).arg(&self.data).spawn()?;
         Ok(())
     }
 

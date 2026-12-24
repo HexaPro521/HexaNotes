@@ -1,4 +1,4 @@
-//! What differs between Windows and the web: storage, file dialogs and text input.
+//! What differs between the desktop and the web: storage, file dialogs and text input.
 //!
 //! Both modules provide the same `Platform`. The Android app is the web version
 //! inside a native shell, see `web/host.js` and `android/`.
