@@ -74,6 +74,8 @@ jobs:
       - name: Install and start it
         env:
           SMOKE_WAIT: ${{ matrix.arch == 'armv7' && '60' || '12' }} # ARM is emulated here, which is slow.
+          # The faster software renderer garbles text when ARM is emulated.
+          GALLIUM_DRIVER: ${{ matrix.arch == 'armv7' && 'softpipe' || 'llvmpipe' }}
         run: |
           sudo apt-get install -yq --no-install-recommends ./dist/release/*.deb
           file /usr/bin/hexanotes
