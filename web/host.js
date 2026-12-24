@@ -194,6 +194,10 @@ export function editor_changed() {
   return was;
 }
 
+export function editor_fade(ms) {
+  area.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: "ease-out" });
+}
+
 export const editor_text = () => area.value;
 export const editor_start = () => area.selectionStart;
 export const editor_end = () => area.selectionEnd;
@@ -206,6 +210,8 @@ let wake = () => {};
 
 const forced = new URLSearchParams(location.search).has("touch");
 export const is_touch = () => forced || matchMedia("(pointer: coarse)").matches;
+
+export const reduced_motion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function set_page_color(color, dark) {
   document.documentElement.style.background = color;

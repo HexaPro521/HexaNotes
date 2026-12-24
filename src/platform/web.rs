@@ -26,6 +26,7 @@ mod host {
         pub fn ready();
         pub fn failed(message: &str);
         pub fn is_touch() -> bool;
+        pub fn reduced_motion() -> bool;
         pub fn listen(
             wake: &Closure<dyn FnMut()>,
             flush: &Closure<dyn FnMut()>,
@@ -50,6 +51,7 @@ mod host {
         pub fn editor_hide();
         pub fn editor_set(text: &str);
         pub fn editor_changed() -> bool;
+        pub fn editor_fade(ms: f32);
         pub fn editor_text() -> String;
         pub fn editor_start() -> usize;
         pub fn editor_end() -> usize;
@@ -63,6 +65,11 @@ pub fn is_touch() -> bool {
     host::is_touch()
 }
 
+/// Whether the system is set to avoid animations.
+pub fn reduced_motion() -> bool {
+    host::reduced_motion()
+}
+
 /// The text field laid over the editor on touch screens. Unlike the one drawn by
 /// egui, it has the system's selection handles, autocorrect and suggestions.
 #[derive(Default)]
@@ -73,6 +80,8 @@ struct Editor {
     select: Option<Range<usize>>,
     focus: bool,
     placed: bool,
+    /// Whether it was there in the previous frame.
+    visible: bool,
 }
 
 #[derive(Default)]
@@ -201,6 +210,11 @@ impl Platform {
             &css(v.text_color()),
             &css(v.hyperlink_color),
         );
+        let animation = ctx.global_style().animation_time;
+        if animation > 0.0 && (!editor.visible || editor.note != Some(note)) {
+            host::editor_fade(animation * 1000.0);
+        }
+        editor.visible = true;
         if editor.note != Some(note) || editor.text != text {
             // Setting the text moves the cursor, so put it back where it was.
             let same = editor.note == Some(note);
@@ -222,6 +236,7 @@ impl Platform {
 
     pub fn editor_end_frame(&mut self) {
         if !std::mem::take(&mut self.editor.placed) {
+            self.editor.visible = false;
             host::editor_hide();
         }
     }

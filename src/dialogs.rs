@@ -1,5 +1,6 @@
 //! Modal dialogs and the quick switcher.
 
+use crate::anim;
 use crate::app::{Action, App};
 use crate::panels::display_title;
 use crate::store::View;
@@ -7,6 +8,7 @@ use crate::theme::bold;
 use eframe::egui::{
     self, Align, Align2, Button, Context, Frame, Id, Key, Layout, Margin, Modal, Modifiers, RichText, TextEdit,
     Ui, ViewportCommand,
+    emath::TSTransform,
 };
 
 #[derive(Clone, Debug)]
@@ -33,14 +35,24 @@ impl Dialog {
 
 impl App {
     pub fn dialog_ui(&mut self, ctx: &Context) {
+        let t = anim::since_change(ctx, "dialog", self.dialog.is_some());
         let Some(mut dialog) = self.dialog.take() else { return };
         let opened = std::mem::take(&mut self.dialog_opened);
         let mut done = false;
         let frame = Frame::popup(&ctx.global_style()).inner_margin(16);
-        let modal = Modal::new(Id::unique("dialog")).frame(frame).show(ctx, |ui| {
-            let width: f32 = if matches!(dialog, Dialog::Switcher { .. }) { 460.0 } else { 400.0 };
-            ui.set_width(width.min(ctx.content_rect().width() - 64.0));
-            done = self.dialog_body(ui, &mut dialog, opened);
+        // The dialog grows into place, around the middle of the window.
+        let scale = 0.95 + 0.05 * t;
+        let middle = ctx.content_rect().center().to_vec2();
+        let grow = TSTransform::new(middle * (1.0 - scale), scale);
+        let modal = Modal::new(Id::unique("dialog")).frame(Frame::NONE).show(ctx, |ui| {
+            ui.with_visual_transform(grow, |ui| {
+                frame.show(ui, |ui| {
+                    let wide = matches!(dialog, Dialog::Switcher { .. });
+                    let width: f32 = if wide { 460.0 } else { 400.0 };
+                    ui.set_width(width.min(ctx.content_rect().width() - 64.0));
+                    done = self.dialog_body(ui, &mut dialog, opened);
+                });
+            });
         });
         if !done && !modal.should_close() {
             self.dialog = Some(dialog);

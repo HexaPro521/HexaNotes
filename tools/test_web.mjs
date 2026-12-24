@@ -33,6 +33,11 @@ const stored = (text) => `new Promise((done) => {
   };
 })`;
 
+// A browser left over from an interrupted run would answer instead of the new one.
+if (await fetch(`http://127.0.0.1:${DEBUG}/json/version`).then(() => true, () => false)) {
+  console.log(`FAILED another browser is using port ${DEBUG}; close it first`);
+  process.exit(1);
+}
 await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
 const chrome = spawn(
   process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",

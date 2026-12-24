@@ -1,6 +1,7 @@
 //! The application window: state, actions and the main layout.
 //! The individual panels are drawn in `panels.rs` and the dialogs in `dialogs.rs`.
 
+use crate::anim;
 use crate::dialogs::Dialog;
 use crate::edit::{self, Line};
 use crate::files;
@@ -12,6 +13,7 @@ use eframe::egui::{
     self, Context, Event, Frame, Id, Key, KeyboardShortcut, Margin, Modifiers, Panel, TextEdit,
     ThemePreference, Ui, ViewportCommand,
     text::{CCursor, CCursorRange, LayoutJob},
+    vec2,
 };
 use egui_commonmark::CommonMarkCache;
 use std::ops::Range;
@@ -62,6 +64,7 @@ pub enum Action {
     Theme(ThemePreference),
     FontSize(f32),
     ToggleSidebar,
+    Animations(bool),
     /// Moves the cursor to the note text, once this frame's keys are dealt with.
     FocusBody,
     Ask(Dialog),
@@ -117,6 +120,11 @@ pub struct App {
     /// What draws the window, for the help dialog.
     pub graphics: String,
     pub show_sidebar: bool,
+    /// The pane shown before, and the side from which the current one slides in.
+    last_pane: Pane,
+    slide: f32,
+    /// The note that was created last, which fades into the list.
+    pub fresh: Option<i64>,
     pub sidebar: Sidebar,
     pub list: Vec<Summary>,
     pub note: Option<Note>,
@@ -146,6 +154,11 @@ impl App {
             Some("light") => ThemePreference::Light,
             _ => ThemePreference::System,
         });
+        let animations = match store.setting("animations") {
+            Some(choice) => choice == "on",
+            None => !crate::platform::reduced_motion(),
+        };
+        anim::set_enabled(ctx, animations);
         let mut app = Self {
             platform,
             pane: Pane::List,
@@ -168,6 +181,9 @@ impl App {
                 .map_or(15.0, |s: f32| s.clamp(10.0, 32.0)),
             graphics: String::new(),
             show_sidebar: store.setting("sidebar").as_deref() != Some("hidden"),
+            last_pane: Pane::List,
+            slide: 1.0,
+            fresh: None,
             sidebar: Sidebar::default(),
             list: Vec::new(),
             note: None,
@@ -318,6 +334,7 @@ impl App {
             let result = self.store.add_tag(id, tag);
             self.check(result);
         }
+        self.fresh = Some(id);
         self.refresh();
         self.open(id);
         self.untouched = title.is_empty();
@@ -456,6 +473,10 @@ impl App {
             Action::ToggleSidebar => {
                 self.show_sidebar = !self.show_sidebar;
                 self.remember("sidebar", if self.show_sidebar { "shown" } else { "hidden" });
+            }
+            Action::Animations(on) => {
+                anim::set_enabled(ctx, on);
+                self.remember("animations", if on { "on" } else { "off" });
             }
             Action::FocusBody => {
                 if let Some(note) = &self.note {
@@ -807,12 +828,17 @@ impl eframe::App for App {
             self.finish_frame(&ctx, frame);
             return;
         }
-        if self.show_sidebar && ui.available_width() >= SIDEBAR_MIN_WIDTH {
-            Panel::left("sidebar")
-                .frame(side(faint))
-                .default_size(200.0)
-                .size_range(150.0..=320.0)
-                .show(ui, |ui| self.sidebar_ui(ui));
+        let expanded = self.show_sidebar && ui.available_width() >= SIDEBAR_MIN_WIDTH;
+        let mut keep = expanded;
+        Panel::left("sidebar")
+            .frame(side(faint))
+            .default_size(200.0)
+            .size_range(150.0..=320.0)
+            .drag_to_open(false)
+            .show_collapsible(ui, &mut keep, |ui| self.sidebar_ui(ui));
+        if expanded && !keep {
+            // Dragged shut.
+            self.actions.push(Action::ToggleSidebar);
         }
         Panel::left("note-list")
             .frame(side(panel))
@@ -825,7 +851,10 @@ impl eframe::App for App {
         let margin = Margin { left: 16, right: 12, top: 10, bottom: 0 };
         egui::CentralPanel::no_frame()
             .frame(Frame::NONE.fill(panel).inner_margin(margin))
-            .show(ui, |ui| self.editor_ui(ui));
+            .show(ui, |ui| {
+                let t = anim::since_change(&ctx, "note", self.note.as_ref().map(|n| n.id));
+                anim::enter(ui, t, vec2(0.0, 10.0), |ui| self.editor_ui(ui));
+            });
         self.finish_frame(&ctx, frame);
     }
 
@@ -852,13 +881,22 @@ impl App {
         if self.status.is_some() || self.pane == Pane::Note {
             Panel::bottom("status").frame(frame(12)).show(ui, |ui| self.status_ui(ui));
         }
-        egui::CentralPanel::no_frame().frame(frame(12)).show(ui, |ui| match self.pane {
-            Pane::Folders => self.sidebar_ui(ui),
-            Pane::List => self.list_ui(ui),
-            Pane::Note => {
-                ui.add_space(8.0);
-                self.editor_ui(ui);
-            }
+        if self.pane != self.last_pane {
+            self.slide = if self.pane as u8 > self.last_pane as u8 { 1.0 } else { -1.0 };
+            self.last_pane = self.pane;
+        }
+        // Following a link to another note is a step forward as well.
+        let note = self.note.as_ref().map(|n| n.id).filter(|_| self.pane == Pane::Note);
+        let t = anim::since_change(ui.ctx(), "pane", (self.pane as u8, note));
+        egui::CentralPanel::no_frame().frame(frame(12)).show(ui, |ui| {
+            anim::enter(ui, t, vec2(56.0 * self.slide, 0.0), |ui| match self.pane {
+                Pane::Folders => self.sidebar_ui(ui),
+                Pane::List => self.list_ui(ui),
+                Pane::Note => {
+                    ui.add_space(8.0);
+                    self.editor_ui(ui);
+                }
+            });
         });
     }
 

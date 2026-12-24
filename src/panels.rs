@@ -1,5 +1,6 @@
 //! The sidebar, note list, editor, preview and status bar.
 
+use crate::anim;
 use crate::app::{Action, App, FIND_ID, Format, Mode, Pane, SEARCH_ID, TITLE_ID, body_id};
 use crate::dialogs::Dialog;
 use crate::edit::{self, Line};
@@ -136,6 +137,10 @@ impl App {
                     }
                 }
             });
+            let mut animations = anim::enabled(ui.ctx());
+            if ui.checkbox(&mut animations, "Animations").clicked() {
+                self.actions.push(Action::Animations(animations));
+            }
             if !is_touch() {
                 ui.separator();
                 let help = Button::new("Keyboard shortcuts").shortcut_text("F1");
@@ -196,7 +201,12 @@ impl App {
         ui.add_space(2.0);
         self.search_ui(ui, &heading);
         ui.add_space(4.0);
+        let t = anim::since_change(ui.ctx(), "view", &self.view);
+        anim::enter(ui, t, vec2(0.0, 10.0), |ui| self.rows_ui(ui));
+    }
 
+    fn rows_ui(&mut self, ui: &mut Ui) {
+        let fresh = anim::since_change(ui.ctx(), "fresh", self.fresh);
         if self.list.is_empty() {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
@@ -216,8 +226,19 @@ impl App {
         let mut chosen = None;
         let area = ScrollArea::vertical().auto_shrink(false);
         area.show_rows(ui, ROW_HEIGHT, self.list.len(), |ui, rows| {
-            for item in &self.list[rows] {
-                let row = note_row(ui, item, open == Some(item.id));
+            let time = ui.style().animation_time;
+            for (i, item) in rows.clone().zip(&self.list[rows]) {
+                // Rows glide to their new place when the order changes.
+                let id = Id::unique(("note-row", &self.view, item.id));
+                let place = i as f32 * (ROW_HEIGHT + ui.spacing().item_spacing.y);
+                let from = ui.ctx().animate_value_with_time(id, place, time) - place;
+                let shift = from.clamp(-2.0 * ROW_HEIGHT, 2.0 * ROW_HEIGHT);
+                let opacity = ui.opacity();
+                if self.fresh == Some(item.id) {
+                    ui.multiply_opacity(fresh);
+                }
+                let row = note_row(ui, item, open == Some(item.id), id, shift);
+                ui.set_opacity(opacity);
                 if row.clicked() {
                     chosen = Some(Action::Open(item.id));
                 }
@@ -315,12 +336,14 @@ impl App {
         self.details_ui(ui);
         if self.mode != Mode::Read {
             self.toolbar_ui(ui);
+            let t = anim::since_change(ui.ctx(), "find", self.find.open);
             if self.find.open {
-                self.find_ui(ui);
+                anim::enter(ui, t, vec2(0.0, -8.0), |ui| self.find_ui(ui));
             }
         }
         ui.separator();
-        match self.mode {
+        let t = anim::since_change(ui.ctx(), "mode", self.mode as u8);
+        anim::enter(ui, t, vec2(0.0, 8.0), |ui| match self.mode {
             Mode::Split if self.compact => self.source_ui(ui),
             Mode::Edit => self.source_ui(ui),
             Mode::Read => self.preview_ui(ui, true),
@@ -328,7 +351,7 @@ impl App {
                 self.source_ui(left);
                 self.preview_ui(right, true);
             }),
-        }
+        });
     }
 
     fn trashed_ui(&mut self, ui: &mut Ui) {
@@ -741,17 +764,24 @@ impl App {
             self.status = None;
         }
         let mut dismissed = false;
+        let shown = anim::since_change(ui.ctx(), "status", self.status.as_ref().map(|s| &s.text));
         Sides::new().shrink_left().truncate().show(
             ui,
             |ui| {
+                ui.multiply_opacity(shown);
                 if let Some(status) = &self.status {
+                    if !status.error {
+                        let left = STATUS_TIME.saturating_sub(status.since.elapsed());
+                        let fade = Duration::from_secs_f32(ui.style().animation_time);
+                        if left < fade {
+                            ui.multiply_opacity(left.as_secs_f32() / fade.as_secs_f32());
+                        }
+                        ui.ctx().request_repaint_after(left.saturating_sub(fade));
+                    }
                     let v = ui.visuals();
                     let color = if status.error { v.error_fg_color } else { v.text_color() };
                     let text = RichText::new(&status.text).small().color(color);
                     let label = ui.add(Label::new(text).sense(Sense::click()));
-                    if !status.error {
-                        ui.ctx().request_repaint_after(STATUS_TIME);
-                    }
                     dismissed = label.on_hover_text("Click to dismiss").clicked();
                 } else if let Some(note) = &self.note
                     && let Some(created) = Local.timestamp_millis_opt(note.created).single()
@@ -800,11 +830,7 @@ fn nav_row(ui: &mut Ui, selected: bool, name: &str, count: i64) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), if is_touch() { 44.0 } else { 28.0 }), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
     let v = ui.visuals();
-    if selected {
-        ui.painter().rect_filled(rect, 6, v.selection.bg_fill);
-    } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, 6, v.widgets.hovered.bg_fill);
-    }
+    highlight(ui, rect, 6, response.id, selected, &response, v.widgets.hovered.bg_fill);
     let color = if selected { v.strong_text_color() } else { v.text_color() };
     let job = one_line(name, FontId::proportional(14.0), color, rect.width() - 52.0);
     let galley = ui.painter().layout_job(job);
@@ -818,17 +844,36 @@ fn nav_row(ui: &mut Ui, selected: bool, name: &str, count: i64) -> Response {
     response
 }
 
-fn note_row(ui: &mut Ui, item: &Summary, selected: bool) -> Response {
+/// The background of a row, which fades between its states.
+fn highlight(
+    ui: &Ui,
+    rect: egui::Rect,
+    radius: u8,
+    id: Id,
+    selected: bool,
+    response: &Response,
+    hover: Color32,
+) {
+    let over = response.hovered() || response.has_focus();
+    let selected = ui.ctx().animate_bool_responsive(id.with("selected"), selected);
+    let over = ui.ctx().animate_bool_responsive(id.with("over"), over);
+    let color = hover.gamma_multiply(over).lerp_to_gamma(ui.visuals().selection.bg_fill, selected);
+    ui.painter().rect_filled(rect, radius, color);
+}
+
+/// `id` belongs to the note, and `shift` is how far from its place the row is drawn.
+fn note_row(ui: &mut Ui, item: &Summary, selected: bool, id: Id, shift: f32) -> Response {
     let size = vec2(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let title = display_title(&item.title);
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, title));
     let v = ui.visuals();
-    if selected {
-        ui.painter().rect_filled(rect, 8, v.selection.bg_fill);
-    } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, 8, v.faint_bg_color);
+    let rect = rect.translate(vec2(0.0, shift));
+    if shift != 0.0 {
+        // Rows that pass each other shouldn't show through.
+        ui.painter().rect_filled(rect, 8, v.panel_fill);
     }
+    highlight(ui, rect, 8, id, selected, &response, v.faint_bg_color);
     let inner = rect.shrink2(vec2(10.0, 6.0));
     let weak = if selected { v.text_color() } else { v.weak_text_color() };
     let line = |y: f32, text: &str, font: FontId, color: Color32| {

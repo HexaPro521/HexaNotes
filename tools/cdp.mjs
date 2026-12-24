@@ -3,7 +3,7 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function connect(port, match = () => true) {
   let page;
-  for (let i = 0; i < 100 && !page; i++) {
+  for (let i = 0; i < 400 && !page; i++) {
     try {
       const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
       page = pages.find((p) => p.type === "page" && match(p));

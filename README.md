@@ -14,6 +14,7 @@ web, written in Rust ([egui](https://github.com/emilk/egui) + SQLite). No accoun
 - Import `.md`, `.txt` and `.zip`; export one note as Markdown, or everything as a `.zip`
 - Autosave within a second, plus daily backups on desktop (the last 7 days of use are kept)
 - Light and dark themes, following the system by default
+- Subtle animations, which can be turned off under **Menu > Animations**
 
 Press `F1` in the app for keyboard shortcuts.
 

@@ -48,7 +48,7 @@ CREATE TRIGGER notes_au AFTER UPDATE OF title, body ON notes BEGIN
 END;
 ";
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum View {
     All,
     Pinned,

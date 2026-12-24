@@ -13,6 +13,24 @@ pub fn is_touch() -> bool {
     false
 }
 
+/// Whether the system is set to avoid animations. Only Windows is asked.
+pub fn reduced_motion() -> bool {
+    #[cfg(windows)]
+    {
+        const GET_CLIENT_AREA_ANIMATION: u32 = 0x1042;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SystemParametersInfoW(what: u32, unused: u32, out: *mut i32, flags: u32) -> i32;
+        }
+        let mut on = 1;
+        // SAFETY: this query writes one 32-bit BOOL, which `on` has room for.
+        let ok = unsafe { SystemParametersInfoW(GET_CLIENT_AREA_ANIMATION, 0, &mut on, 0) };
+        ok != 0 && on == 0
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 pub struct Platform {
     data: PathBuf,
     incoming: Vec<Incoming>,

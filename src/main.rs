@@ -1,6 +1,7 @@
 // Don't open a console window alongside the release build.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anim;
 mod app;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;

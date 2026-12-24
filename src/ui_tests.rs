@@ -19,7 +19,7 @@ fn start_with(name: &str, wgpu: bool, fill: impl FnOnce(&Store)) -> Ui {
     store.set_setting("welcomed", "1").unwrap();
     fill(&store);
     let data = data_dir(name);
-    let mut builder = Harness::builder().with_size([1200.0, 760.0]).with_max_steps(30);
+    let mut builder = Harness::builder().with_size([1200.0, 760.0]).with_step_dt(1.0 / 60.0).with_max_steps(30);
     if wgpu {
         builder = builder.wgpu();
     }
@@ -269,6 +269,29 @@ fn narrow_windows_show_one_pane() {
     ui.run_steps(3);
     assert_eq!(ui.state().view, View::All);
     assert!(!ui.state_mut().go_back());
+}
+
+#[test]
+fn animations_end_and_can_be_turned_off() {
+    let mut ui = start("animations", |s| {
+        s.create_note(None, "First", "").unwrap();
+        s.create_note(None, "Second", "").unwrap();
+    });
+    crate::anim::set_enabled(&ui.ctx, true);
+    // The window must stop redrawing once everything is in place: `run` fails otherwise.
+    ui.run();
+    for action in [Action::New, Action::Mode(Mode::Read), Action::ToggleSidebar] {
+        ui.state_mut().actions.push(action);
+        ui.step();
+        assert!(ui.run() > 5, "nothing moved");
+    }
+    ui.state_mut().actions.push(Action::Animations(false));
+    ui.run();
+    assert!(!crate::anim::enabled(&ui.ctx));
+    assert_eq!(ui.state().store.setting("animations").as_deref(), Some("off"));
+    ui.state_mut().actions.push(Action::Mode(Mode::Edit));
+    ui.step();
+    assert!(ui.run() <= 5);
 }
 
 /// Renders the main screens to `HEXANOTES_SHOTS`, for looking at them.
