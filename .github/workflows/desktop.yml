@@ -18,7 +18,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev pkg-config xvfb imagemagick
+          sudo apt-get install -yq --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev pkg-config xvfb imagemagick mesa-vulkan-drivers
       - run: cargo test --locked
       - run: cargo build --release --locked
       - run: bash packaging/linux.sh
@@ -27,6 +27,10 @@ jobs:
           sudo apt-get install -yq ./dist/release/*.deb
           ldd /usr/bin/hexanotes
           xvfb-run -a -s "-screen 0 1280x800x24" bash packaging/smoke.sh hexanotes import -window root
+          # This machine has no graphics card, so the above fell back to OpenGL. Also try Vulkan.
+          export HEXANOTES_GRAPHICS=software
+          xvfb-run -a -s "-screen 0 1280x800x24" bash packaging/smoke.sh hexanotes true 2>&1 | tee vulkan.log
+          grep -i "Graphics: vulkan" vulkan.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:

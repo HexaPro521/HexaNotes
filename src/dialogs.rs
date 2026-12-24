@@ -79,7 +79,7 @@ impl App {
             Dialog::Switcher { query, selected } => {
                 return self.switcher(ui, query, selected, opened);
             }
-            Dialog::Help => return help(ui),
+            Dialog::Help => return help(ui, &self.graphics),
         };
         match answer {
             Some(true) => self.confirmed(ui.ctx(), dialog),
@@ -258,7 +258,7 @@ fn name_form(ui: &mut Ui, title: &str, yes: &str, name: &mut String, opened: boo
     if enter && valid { Some(true) } else { answer }
 }
 
-fn help(ui: &mut Ui) -> bool {
+fn help(ui: &mut Ui, graphics: &str) -> bool {
     const WEB: bool = cfg!(target_arch = "wasm32");
     dialog_title(ui, "Keyboard shortcuts");
     egui::Grid::new("shortcuts").num_columns(2).spacing([24.0, 5.0]).show(ui, |ui| {
@@ -286,5 +286,9 @@ fn help(ui: &mut Ui) -> bool {
         }
     });
     ui.add_space(6.0);
+    if !graphics.is_empty() {
+        ui.label(RichText::new(format!("Graphics: {graphics}")).weak().size(12.0));
+        ui.add_space(6.0);
+    }
     ui.button("Close").clicked()
 }

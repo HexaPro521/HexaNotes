@@ -106,6 +106,15 @@ present, and copy the backup over `notes.db`. Backups don't include attachments.
 
 Set `HEXANOTES_DATA_DIR` to keep the data somewhere else.
 
+## Graphics
+
+The app draws with DirectX 12 on Windows, Metal on macOS and Vulkan on Linux. Without a
+suitable graphics card it falls back to OpenGL, and then to drawing in software. `F1` shows
+what is in use. To choose yourself, set `HEXANOTES_GRAPHICS` to `directx`, `metal`,
+`vulkan`, `opengl` or `software` (whichever exist on your system).
+
+In browsers and on Android, drawing goes through WebGL.
+
 ## Development
 
 ```

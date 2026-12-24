@@ -8,7 +8,7 @@ export HEXANOTES_DATA_DIR
 HEXANOTES_DATA_DIR=$(mktemp -d)/data
 "$program" &
 pid=$!
-sleep 12
+sleep "${SMOKE_WAIT:-12}"
 mkdir -p dist/screenshots
 "$@" "dist/screenshots/$(uname -s).png" || echo "no screenshot"
 kill -0 $pid || { echo "the app closed by itself"; exit 1; }

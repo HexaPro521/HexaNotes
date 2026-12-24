@@ -1,9 +1,11 @@
 //! Starts the app on Windows, macOS and Linux.
 
 use crate::{app, files, platform::Platform, store};
-use eframe::egui;
+use eframe::egui_wgpu::WgpuSetup;
+use eframe::{egui, wgpu};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The app's folder in the usual place for app data.
 const FOLDER: &str = if cfg!(target_os = "linux") { "hexanotes" } else { "HexaNotes" };
@@ -19,8 +21,101 @@ fn data_dir() -> files::Result<PathBuf> {
     Ok(dir)
 }
 
-/// Set for the second attempt when OpenGL turned out not to work.
-const FALLBACK: &str = "HEXANOTES_WGPU";
+
+/// Where to read which graphics system to use.
+const GRAPHICS: &str = "HEXANOTES_GRAPHICS";
+
+/// Graphics systems, in the order in which they are tried.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Graphics {
+    DirectX,
+    Metal,
+    Vulkan,
+    OpenGl,
+    /// Drawing without a graphics card, as in some virtual machines.
+    Software,
+}
+
+impl Graphics {
+    const ORDER: &[Self] = if cfg!(windows) {
+        &[Self::DirectX, Self::Vulkan, Self::OpenGl, Self::Software]
+    } else if cfg!(target_os = "macos") {
+        &[Self::Metal, Self::OpenGl]
+    } else {
+        &[Self::Vulkan, Self::OpenGl, Self::Software]
+    };
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::DirectX => "directx",
+            Self::Metal => "metal",
+            Self::Vulkan => "vulkan",
+            Self::OpenGl => "opengl",
+            Self::Software => "software",
+        }
+    }
+
+    fn chosen() -> Self {
+        let name = std::env::var(GRAPHICS).unwrap_or_default().to_lowercase();
+        *Self::ORDER.iter().find(|g| g.name() == name).unwrap_or(&Self::ORDER[0])
+    }
+
+    fn next(self) -> Option<Self> {
+        let at = Self::ORDER.iter().position(|g| *g == self)?;
+        Self::ORDER.get(at + 1).copied()
+    }
+
+    fn apply(self, options: &mut eframe::NativeOptions) {
+        if self == Self::OpenGl {
+            options.renderer = eframe::Renderer::Glow;
+            return;
+        }
+        options.renderer = eframe::Renderer::Wgpu;
+        // Shows what is typed one frame sooner.
+        options.wgpu_options.surface = eframe::SurfaceConfig::LOW_LATENCY;
+        let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup else { return };
+        setup.instance_descriptor.backends = match self {
+            Self::Metal => wgpu::Backends::METAL,
+            Self::Vulkan => wgpu::Backends::VULKAN,
+            _ if cfg!(windows) => wgpu::Backends::DX12,
+            _ => wgpu::Backends::VULKAN,
+        };
+        let software = self == Self::Software;
+        setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
+            let speed = |adapter: &wgpu::Adapter| match adapter.get_info().device_type {
+                wgpu::DeviceType::DiscreteGpu => 0,
+                wgpu::DeviceType::IntegratedGpu => 1,
+                wgpu::DeviceType::Cpu => 3,
+                _ => 2,
+            };
+            adapters
+                .iter()
+                .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
+                .filter(|a| software == (a.get_info().device_type == wgpu::DeviceType::Cpu))
+                .min_by_key(|a| speed(a))
+                .cloned()
+                .ok_or_else(|| "no suitable graphics card".to_owned())
+        }));
+        // The default reserves memory for games: twice as much, for no gain here.
+        let describe = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| wgpu::DeviceDescriptor {
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..describe(adapter)
+        });
+    }
+}
+
+fn restart_with(graphics: Graphics) -> files::Result<()> {
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command.args(std::env::args_os().skip(1)).env(GRAPHICS, graphics.name());
+    #[cfg(unix)]
+    return Err(std::os::unix::process::CommandExt::exec(&mut command).into());
+    #[cfg(not(unix))]
+    {
+        command.spawn()?;
+        Ok(())
+    }
+}
 
 fn run() -> files::Result<()> {
     let dir = data_dir()?;
@@ -40,11 +135,8 @@ fn run() -> files::Result<()> {
     let backup = files::daily_backup(&store, &dir);
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))?;
-    // OpenGL starts several times faster and needs far less memory than DirectX 12 on Windows,
-    // but isn't available everywhere (some virtual machines and remote sessions).
-    let fallback = std::env::var_os(FALLBACK).is_some();
-    let options = eframe::NativeOptions {
-        renderer: if fallback { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow },
+    let graphics = Graphics::chosen();
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("hexanotes") // Links the window to hexanotes.desktop on Linux.
             .with_inner_size([1200.0, 760.0])
@@ -53,11 +145,20 @@ fn run() -> files::Result<()> {
         persistence_path: Some(dir.join("window.ron")),
         ..Default::default()
     };
+    graphics.apply(&mut options);
     let result = eframe::run_native(
         "HexaNotes",
         options,
         Box::new(move |cc| {
             let mut app = app::App::new(&cc.egui_ctx, store, Platform::new(dir));
+            app.graphics = match &cc.wgpu_render_state {
+                Some(state) => {
+                    let info = state.adapter.get_info();
+                    format!("{} on {}", info.backend, info.name)
+                }
+                None => "OpenGL".to_owned(),
+            };
+            eprintln!("Graphics: {}", app.graphics);
             if let Err(e) = backup {
                 app.error(format!("Today's backup failed: {e}"));
             }
@@ -65,9 +166,11 @@ fn run() -> files::Result<()> {
         }),
     );
     drop(lock);
-    if result.is_err() && !fallback {
-        std::process::Command::new(std::env::current_exe()?).env(FALLBACK, "1").spawn()?;
-        return Ok(());
+    if result.is_err()
+        && let Some(next) = graphics.next()
+    {
+        // Windows can only be opened once per process, so trying again takes a new one.
+        return restart_with(next);
     }
     Ok(result?)
 }

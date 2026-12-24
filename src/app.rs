@@ -114,6 +114,8 @@ pub struct App {
     /// Whether only one pane is shown.
     pub compact: bool,
     pub font_size: f32,
+    /// What draws the window, for the help dialog.
+    pub graphics: String,
     pub show_sidebar: bool,
     pub sidebar: Sidebar,
     pub list: Vec<Summary>,
@@ -164,6 +166,7 @@ impl App {
                 .setting("font_size")
                 .and_then(|s| s.parse().ok())
                 .map_or(15.0, |s: f32| s.clamp(10.0, 32.0)),
+            graphics: String::new(),
             show_sidebar: store.setting("sidebar").as_deref() != Some("hidden"),
             sidebar: Sidebar::default(),
             list: Vec::new(),
