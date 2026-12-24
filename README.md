@@ -1,7 +1,7 @@
 # HexaNotes
 
-A fast, local-first Markdown note-taking app for Windows, Android and the web, written in
-Rust ([egui](https://github.com/emilk/egui) + SQLite). No account, and notes never leave the device.
+A fast, local-first Markdown note-taking app for Windows, macOS, Linux, Android and the
+web, written in Rust ([egui](https://github.com/emilk/egui) + SQLite). No account, and notes never leave the device.
 
 ## Features
 
@@ -12,7 +12,7 @@ Rust ([egui](https://github.com/emilk/egui) + SQLite). No account, and notes nev
 - `[[Wiki links]]` between notes, created on first click
 - Images, stored alongside your notes (drop them onto the window)
 - Import `.md`, `.txt` and `.zip`; export one note as Markdown, or everything as a `.zip`
-- Autosave within a second, plus daily backups on Windows (the last 7 days of use are kept)
+- Autosave within a second, plus daily backups on desktop (the last 7 days of use are kept)
 - Light and dark themes, following the system by default
 
 Press `F1` in the app for keyboard shortcuts.
@@ -29,6 +29,19 @@ cargo run --release
 ```
 
 The result, `target\release\hexanotes.exe`, is a single file you can put anywhere.
+
+## Linux and macOS
+
+`cargo run --release` works there as well. On Debian and Ubuntu, building needs
+`libfontconfig1-dev libxkbcommon-dev libwayland-dev pkg-config`.
+
+GitHub Actions builds the downloads (`.github/workflows/desktop.yml`) for each `v*` tag and
+each `ci/*` branch, starts them, and keeps the result as artifacts of the run:
+
+- **Linux** (64-bit Intel/AMD, Ubuntu 22.04 or equally recent): a `.deb`, or a `.tar.gz` with
+  an `install.sh` for other distributions.
+- **macOS** 11 or later, Intel and Apple silicon: a `.dmg`. The app isn't notarized by Apple,
+  so the first start has to be allowed in **System Settings > Privacy & Security**.
 
 ## Website
 
@@ -71,10 +84,16 @@ powershell -ExecutionPolicy Bypass -File tools\release.ps1
 ```
 
 This puts the Windows, Android and website downloads with their checksums in `dist\release`.
+Pushing the tag builds the Linux and macOS ones; get them with `gh run download`.
 
-## Your data on Windows
+## Your data on desktop
 
-Everything is in `%APPDATA%\HexaNotes`:
+Everything is in one folder:
+
+- Windows: `%APPDATA%\HexaNotes`
+- macOS: `~/Library/Application Support/HexaNotes`
+- Linux: `~/.local/share/hexanotes`
+
 
 | Path | Contents |
 | --- | --- |
@@ -109,10 +128,11 @@ cargo test -- --ignored screenshots
 | `src/markdown.rs` | Highlighting and wiki links |
 | `src/store.rs` | Database |
 | `src/files.rs` | Import, export, attachments, backups |
-| `src/platform/` | Storage and file dialogs, on Windows and on the web |
-| `src/desktop.rs` | Windows startup |
+| `src/platform/` | Storage and file dialogs, on desktop and on the web |
+| `src/desktop.rs` | Desktop startup |
+| `packaging/` | Linux and macOS packages |
 | `web/` | Web page and browser side of the platform code |
 | `android/` | Android app around the website |
 
-The web version embeds the [Inter](https://rsms.me/inter/) font, see
+All versions except Windows embed the [Inter](https://rsms.me/inter/) font, see
 `assets/fonts/Inter-LICENSE.txt`.
