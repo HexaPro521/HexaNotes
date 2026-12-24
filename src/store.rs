@@ -1,0 +1,525 @@
+//! SQLite-backed storage for notes, notebooks, tags and settings.
+
+use rusqlite::{Connection, OptionalExtension, Result, Row, ToSql, params, params_from_iter};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+
+const SCHEMA_VERSION: i64 = 1;
+
+const SCHEMA: &str = "
+CREATE TABLE notebooks (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL COLLATE NOCASE UNIQUE
+);
+CREATE TABLE notes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    notebook_id INTEGER REFERENCES notebooks(id) ON DELETE SET NULL,
+    title       TEXT NOT NULL DEFAULT '',
+    body        TEXT NOT NULL DEFAULT '',
+    pinned      INTEGER NOT NULL DEFAULT 0,
+    trashed     INTEGER NOT NULL DEFAULT 0,
+    created     INTEGER NOT NULL,
+    updated     INTEGER NOT NULL
+);
+CREATE INDEX notes_notebook ON notes(notebook_id);
+CREATE TABLE note_tags (
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    tag     TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (note_id, tag)
+) WITHOUT ROWID;
+CREATE INDEX note_tags_tag ON note_tags(tag);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE VIRTUAL TABLE notes_fts USING fts5(
+    title, body, content='notes', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2', prefix='2 3'
+);
+CREATE TRIGGER notes_ai AFTER INSERT ON notes BEGIN
+    INSERT INTO notes_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+END;
+CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN
+    INSERT INTO notes_fts(notes_fts, rowid, title, body)
+    VALUES ('delete', old.id, old.title, old.body);
+END;
+CREATE TRIGGER notes_au AFTER UPDATE OF title, body ON notes BEGIN
+    INSERT INTO notes_fts(notes_fts, rowid, title, body)
+    VALUES ('delete', old.id, old.title, old.body);
+    INSERT INTO notes_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+END;
+";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum View {
+    All,
+    Pinned,
+    Notebook(i64),
+    Tag(String),
+    Trash,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sort {
+    Updated,
+    Created,
+    Title,
+}
+
+#[derive(Clone, Debug)]
+pub struct Summary {
+    pub id: i64,
+    pub title: String,
+    pub snippet: String,
+    pub updated: i64,
+    pub pinned: bool,
+    pub notebook: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Note {
+    pub id: i64,
+    pub notebook_id: Option<i64>,
+    pub title: String,
+    pub body: String,
+    pub pinned: bool,
+    pub trashed: bool,
+    pub created: i64,
+    pub updated: i64,
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Notebook {
+    pub id: i64,
+    pub name: String,
+    pub count: i64,
+}
+
+#[derive(Default)]
+pub struct Sidebar {
+    pub all: i64,
+    pub pinned: i64,
+    pub trash: i64,
+    pub notebooks: Vec<Notebook>,
+    pub tags: Vec<(String, i64)>,
+}
+
+pub struct Store {
+    conn: Connection,
+}
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// Turns what the user typed into an FTS5 query where every word must match,
+/// as a prefix. Returns `None` when there is nothing searchable in it.
+fn fts_query(input: &str) -> Option<String> {
+    let terms: Vec<String> = input
+        .split_whitespace()
+        .filter(|t| t.chars().any(char::is_alphanumeric))
+        .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" "))
+}
+
+/// Trims a tag, drops leading `#`s and commas, and collapses whitespace.
+pub fn clean_tag(raw: &str) -> Option<String> {
+    let tag = raw.trim().trim_start_matches('#').replace([',', '[', ']'], " ");
+    let tag = tag.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!tag.is_empty()).then_some(tag)
+}
+
+impl Store {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Self::init(conn)
+    }
+
+    /// Opens a database that lives in memory, starting from a saved copy if there is one.
+    #[cfg(target_arch = "wasm32")]
+    pub fn from_bytes(saved: Option<&[u8]>) -> Result<Self> {
+        let mut conn = Connection::open_in_memory()?;
+        if let Some(bytes) = saved {
+            conn.deserialize_read_exact("main", bytes, bytes.len(), false)?;
+        }
+        Self::init(conn)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
+        Ok(self.conn.serialize("main")?.to_vec())
+    }
+
+    /// Grows with every change made to the database.
+    #[cfg(target_arch = "wasm32")]
+    pub fn changes(&self) -> u64 {
+        self.conn.total_changes()
+    }
+
+    #[cfg(test)]
+    pub fn in_memory() -> Self {
+        Self::init(Connection::open_in_memory().unwrap()).unwrap()
+    }
+
+    fn init(mut conn: Connection) -> Result<Self> {
+        conn.pragma_update(None, "foreign_keys", true)?;
+        conn.busy_timeout(std::time::Duration::from_secs(3))?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > SCHEMA_VERSION {
+            return Err(rusqlite::Error::ToSqlConversionFailure(
+                "this database was created by a newer version of HexaNotes".into(),
+            ));
+        }
+        if version == 0 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(SCHEMA)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tx.commit()?;
+        }
+        Ok(Self { conn })
+    }
+
+    /// Writes a consistent copy of the whole database to `path`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn backup_to(&self, path: &Path) -> Result<()> {
+        self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
+    // ---- notes ----
+
+    pub fn create_note(&self, notebook: Option<i64>, title: &str, body: &str) -> Result<i64> {
+        let now = now_ms();
+        self.conn.execute(
+            "INSERT INTO notes (notebook_id, title, body, created, updated)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![notebook, title, body, now],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn note(&self, id: i64) -> Result<Option<Note>> {
+        let note = self
+            .conn
+            .query_row(
+                "SELECT id, notebook_id, title, body, pinned, trashed, created, updated
+                 FROM notes WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok(Note {
+                        id: r.get(0)?,
+                        notebook_id: r.get(1)?,
+                        title: r.get(2)?,
+                        body: r.get(3)?,
+                        pinned: r.get(4)?,
+                        trashed: r.get(5)?,
+                        created: r.get(6)?,
+                        updated: r.get(7)?,
+                        tags: Vec::new(),
+                    })
+                },
+            )
+            .optional()?;
+        let Some(mut note) = note else { return Ok(None) };
+        let mut stmt =
+            self.conn.prepare_cached("SELECT tag FROM note_tags WHERE note_id = ?1 ORDER BY tag")?;
+        note.tags = stmt.query_map([id], |r| r.get(0))?.collect::<Result<_>>()?;
+        Ok(Some(note))
+    }
+
+    /// Saves title and body, returning the new modification time.
+    pub fn save_note(&self, id: i64, title: &str, body: &str) -> Result<i64> {
+        let now = now_ms();
+        let changed = self.conn.execute(
+            "UPDATE notes SET title = ?2, body = ?3, updated = ?4 WHERE id = ?1",
+            params![id, title, body, now],
+        )?;
+        if changed == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        Ok(now)
+    }
+
+    pub fn set_pinned(&self, id: i64, pinned: bool) -> Result<()> {
+        self.conn.execute("UPDATE notes SET pinned = ?2 WHERE id = ?1", params![id, pinned])?;
+        Ok(())
+    }
+
+    pub fn set_trashed(&self, id: i64, trashed: bool) -> Result<()> {
+        self.conn.execute("UPDATE notes SET trashed = ?2 WHERE id = ?1", params![id, trashed])?;
+        Ok(())
+    }
+
+    pub fn move_note(&self, id: i64, notebook: Option<i64>) -> Result<()> {
+        self.conn
+            .execute("UPDATE notes SET notebook_id = ?2 WHERE id = ?1", params![id, notebook])?;
+        Ok(())
+    }
+
+    pub fn delete_note(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn empty_trash(&self) -> Result<usize> {
+        self.conn.execute("DELETE FROM notes WHERE trashed = 1", [])
+    }
+
+    pub fn add_tag(&self, id: i64, tag: &str) -> Result<()> {
+        // Reuse the spelling of an existing tag, so "Work" and "work" stay one tag.
+        let existing: Option<String> = self
+            .conn
+            .query_row("SELECT tag FROM note_tags WHERE tag = ?1 LIMIT 1", [tag], |r| r.get(0))
+            .optional()?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO note_tags (note_id, tag) VALUES (?1, ?2)",
+            params![id, existing.as_deref().unwrap_or(tag)],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_tag(&self, id: i64, tag: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM note_tags WHERE note_id = ?1 AND tag = ?2", params![id, tag])?;
+        Ok(())
+    }
+
+    pub fn list(&self, view: &View, search: &str, sort: Sort) -> Result<Vec<Summary>> {
+        let query = fts_query(search);
+        if query.is_none() && !search.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut args: Vec<Box<dyn ToSql>> = Vec::new();
+        let mut sql = String::from("SELECT n.id, n.title, ");
+        sql += if query.is_some() {
+            "snippet(notes_fts, 1, '', '', '…', 16)"
+        } else {
+            "substr(n.body, 1, 240)"
+        };
+        sql += ", n.updated, n.pinned, b.name
+                FROM notes n LEFT JOIN notebooks b ON b.id = n.notebook_id";
+        if query.is_some() {
+            sql += " JOIN notes_fts ON notes_fts.rowid = n.id";
+        }
+        sql += if *view == View::Trash { " WHERE n.trashed = 1" } else { " WHERE n.trashed = 0" };
+        match view {
+            View::All | View::Trash => {}
+            View::Pinned => sql += " AND n.pinned = 1",
+            View::Notebook(id) => {
+                sql += " AND n.notebook_id = ?";
+                args.push(Box::new(*id));
+            }
+            View::Tag(tag) => {
+                sql += " AND n.id IN (SELECT note_id FROM note_tags WHERE tag = ?)";
+                args.push(Box::new(tag.clone()));
+            }
+        }
+        if let Some(q) = query {
+            sql += " AND notes_fts MATCH ? ORDER BY bm25(notes_fts, 10.0, 1.0)";
+            args.push(Box::new(q));
+        } else {
+            sql += match sort {
+                Sort::Updated => " ORDER BY n.pinned DESC, n.updated DESC, n.id DESC",
+                Sort::Created => " ORDER BY n.pinned DESC, n.created DESC, n.id DESC",
+                Sort::Title => " ORDER BY n.pinned DESC, n.title COLLATE NOCASE, n.id",
+            };
+        }
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        stmt.query_map(params_from_iter(args), summary)?.collect()
+    }
+
+    /// Notes whose title contains `needle`, most recently edited first.
+    pub fn find_titles(&self, needle: &str, limit: usize) -> Result<Vec<(i64, String)>> {
+        let escaped = needle.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, title FROM notes WHERE trashed = 0 AND title LIKE ?1 ESCAPE '\\'
+             ORDER BY updated DESC LIMIT ?2",
+        )?;
+        stmt.query_map(params![format!("%{escaped}%"), limit as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect()
+    }
+
+    pub fn id_by_title(&self, title: &str) -> Result<Option<i64>> {
+        self.conn
+            .query_row(
+                "SELECT id FROM notes WHERE trashed = 0 AND title = ?1 COLLATE NOCASE
+                 ORDER BY updated DESC LIMIT 1",
+                [title.trim()],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    // ---- notebooks and sidebar ----
+
+    pub fn create_notebook(&self, name: &str) -> Result<i64> {
+        self.conn.execute("INSERT INTO notebooks (name) VALUES (?1)", [name])?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Finds a notebook by name, creating it if needed.
+    pub fn notebook_named(&self, name: &str) -> Result<i64> {
+        let found = self
+            .conn
+            .query_row("SELECT id FROM notebooks WHERE name = ?1", [name], |r| r.get(0))
+            .optional()?;
+        found.map_or_else(|| self.create_notebook(name), Ok)
+    }
+
+    pub fn rename_notebook(&self, id: i64, name: &str) -> Result<()> {
+        self.conn.execute("UPDATE notebooks SET name = ?2 WHERE id = ?1", params![id, name])?;
+        Ok(())
+    }
+
+    /// Deletes a notebook. Its notes are kept, without a notebook.
+    pub fn delete_notebook(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM notebooks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn sidebar(&self) -> Result<Sidebar> {
+        let (all, pinned, trash) = self.conn.query_row(
+            "SELECT count(*) FILTER (WHERE trashed = 0),
+                    count(*) FILTER (WHERE trashed = 0 AND pinned = 1),
+                    count(*) FILTER (WHERE trashed = 1) FROM notes",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT b.id, b.name, count(n.id) FROM notebooks b
+             LEFT JOIN notes n ON n.notebook_id = b.id AND n.trashed = 0
+             GROUP BY b.id ORDER BY b.name",
+        )?;
+        let notebooks = stmt
+            .query_map([], |r| Ok(Notebook { id: r.get(0)?, name: r.get(1)?, count: r.get(2)? }))?
+            .collect::<Result<_>>()?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.tag, count(*) FROM note_tags t JOIN notes n ON n.id = t.note_id
+             WHERE n.trashed = 0 GROUP BY t.tag ORDER BY t.tag",
+        )?;
+        let tags =
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+        Ok(Sidebar { all, pinned, trash, notebooks, tags })
+    }
+
+    // ---- settings ----
+
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+}
+
+/// Puts a snippet on one line, without the most distracting Markdown syntax.
+fn plain_snippet(text: &str) -> String {
+    let text = ["**", "~~", "`", "[[", "]]", "- [ ] ", "- [x] "]
+        .iter()
+        .fold(text.to_owned(), |text, mark| text.replace(mark, ""));
+    text.split_whitespace()
+        .filter(|word| *word != ">" && !word.bytes().all(|b| b == b'#'))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn summary(r: &Row) -> Result<Summary> {
+    let snippet: String = r.get(2)?;
+    Ok(Summary {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        snippet: plain_snippet(&snippet),
+        updated: r.get(3)?,
+        pinned: r.get(4)?,
+        notebook: r.get(5)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(s: &Store, view: View, q: &str) -> Vec<i64> {
+        s.list(&view, q, Sort::Title).unwrap().iter().map(|n| n.id).collect()
+    }
+
+    #[test]
+    fn search_follows_edits_and_deletes() {
+        let s = Store::in_memory();
+        let a = s.create_note(None, "Groceries", "milk and café beans").unwrap();
+        let b = s.create_note(None, "Work", "quarterly report").unwrap();
+        assert_eq!(ids(&s, View::All, "caf"), [a]);
+        assert_eq!(ids(&s, View::All, "report quart"), [b]);
+        s.save_note(a, "Groceries", "eggs").unwrap();
+        assert!(ids(&s, View::All, "milk").is_empty());
+        assert_eq!(ids(&s, View::All, "eggs"), [a]);
+        s.delete_note(a).unwrap();
+        assert!(ids(&s, View::All, "eggs").is_empty());
+    }
+
+    #[test]
+    fn search_accepts_any_punctuation() {
+        let s = Store::in_memory();
+        let a = s.create_note(None, "C++ \"quoted\"", "foo-bar AND (baz)").unwrap();
+        for q in ["\"", "*", "foo-bar", "(baz", "\"quoted", "AND", "NOT", "title:x", "^"] {
+            s.list(&View::All, q, Sort::Updated).unwrap();
+        }
+        assert_eq!(ids(&s, View::All, "foo-bar (baz)"), [a]);
+    }
+
+    #[test]
+    fn views_and_trash() {
+        let s = Store::in_memory();
+        let nb = s.create_notebook("Home").unwrap();
+        let a = s.create_note(Some(nb), "a", "").unwrap();
+        let b = s.create_note(None, "b", "").unwrap();
+        s.add_tag(b, "Idea").unwrap();
+        s.add_tag(a, "idea").unwrap();
+        assert_eq!(s.sidebar().unwrap().tags, [("Idea".to_owned(), 2)]);
+        assert_eq!(ids(&s, View::Notebook(nb), ""), [a]);
+        assert_eq!(ids(&s, View::Tag("IDEA".into()), ""), [a, b]);
+        s.set_trashed(a, true).unwrap();
+        assert_eq!(ids(&s, View::All, ""), [b]);
+        assert_eq!(ids(&s, View::Trash, ""), [a]);
+        s.set_trashed(a, false).unwrap();
+        s.delete_notebook(nb).unwrap();
+        assert_eq!(s.note(a).unwrap().unwrap().notebook_id, None);
+        s.set_trashed(b, true).unwrap();
+        assert_eq!(s.empty_trash().unwrap(), 1);
+        assert_eq!(s.sidebar().unwrap().tags, [("Idea".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn title_lookup() {
+        let s = Store::in_memory();
+        let a = s.create_note(None, "100% done", "").unwrap();
+        s.create_note(None, "1000 things", "").unwrap();
+        assert_eq!(s.find_titles("100%", 9).unwrap().len(), 1);
+        assert_eq!(s.id_by_title("100% DONE").unwrap(), Some(a));
+    }
+
+    #[test]
+    fn snippets_are_plain() {
+        assert_eq!(plain_snippet("## Hi\n- [ ] **do** `C#` [[x]]\n> 2 * 3"), "Hi do C# x 2 * 3");
+    }
+
+    #[test]
+    fn tags_are_cleaned() {
+        assert_eq!(clean_tag(" #to,  do "), Some("to do".into()));
+        assert_eq!(clean_tag("# "), None);
+    }
+}

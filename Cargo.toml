@@ -1,0 +1,45 @@
+[package]
+name = "hexanotes"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A fast, local-first Markdown note-taking app for Windows, Android and the web"
+
+[dependencies]
+chrono = "0.4"
+egui_commonmark = { version = "0.27", features = ["better_syntax_highlighting"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+web-time = "1.1"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs = "7"
+eframe = { version = "0.38", features = ["glow", "persistence"] }
+rfd = "0.18"
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+# The website, which is also what the Android app shows.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
+js-sys = "0.3"
+rusqlite = { version = "0.44", features = ["serialize", "wasm-bindgen"] }
+# Must match the installed wasm-bindgen command.
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "HtmlCanvasElement", "Window"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+strip = true
+
+# Small rather than fast, as it has to be downloaded.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+panic = "abort"
+strip = "debuginfo"

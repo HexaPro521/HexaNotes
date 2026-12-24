@@ -1,0 +1,43 @@
+plugins { id 'com.android.application' }
+
+// The version is set in Cargo.toml, for all platforms.
+def version = (file("$rootDir/../Cargo.toml").text =~ /(?m)^version = "(\d+)\.(\d+)\.(\d+)"/)[0]
+// The release key is kept outside the project. Losing it means no more updates to installed apps.
+def keyFile = new File(System.getProperty('user.home'), '.hexanotes-signing/keystore.properties')
+def key = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { key.load(it) }
+
+android {
+    namespace = 'app.hexanotes'
+    compileSdk = 36
+    buildToolsVersion = '36.1.0'
+
+    defaultConfig {
+        applicationId = 'app.hexanotes'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = version[1].toInteger() * 10000 + version[2].toInteger() * 100 + version[3].toInteger()
+        versionName = "${version[1]}.${version[2]}.${version[3]}"
+    }
+    // The app shows the website, built by tools/build_web.ps1.
+    sourceSets.main.assets.srcDirs = ["$rootDir/../dist/android"]
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (keyFile.exists()) {
+            release {
+                storeFile = file(key.storeFile)
+                storePassword = key.password
+                keyAlias = 'hexanotes'
+                keyPassword = key.password
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName('release') ?: signingConfigs.debug
+        }
+    }
+}

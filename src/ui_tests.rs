@@ -1,0 +1,334 @@
+//! Drives the real interface headlessly, with keys and clicks.
+
+use crate::app::{Action, App, Mode, Pane, body_id};
+use crate::dialogs::Dialog;
+use crate::platform::Platform;
+use crate::store::{Store, View};
+use eframe::egui::{Event, Key, Modifiers, Theme};
+use egui_kittest::{Harness, kittest::Queryable};
+use std::path::PathBuf;
+
+type Ui = Harness<'static, App>;
+
+fn data_dir(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("hexanotes-ui-{name}-{}", std::process::id()))
+}
+
+fn start_with(name: &str, wgpu: bool, fill: impl FnOnce(&Store)) -> Ui {
+    let store = Store::in_memory();
+    store.set_setting("welcomed", "1").unwrap();
+    fill(&store);
+    let data = data_dir(name);
+    let mut builder = Harness::builder().with_size([1200.0, 760.0]).with_max_steps(30);
+    if wgpu {
+        builder = builder.wgpu();
+    }
+    let mut ui = builder.build_eframe(|cc| App::new(&cc.egui_ctx, store, Platform::new(data)));
+    ui.run_steps(3);
+    ui
+}
+
+fn start(name: &str, fill: impl FnOnce(&Store)) -> Ui {
+    start_with(name, false, fill)
+}
+
+fn keys(ui: &mut Ui, modifiers: Modifiers, key: Key) {
+    ui.key_press_modifiers(modifiers, key);
+    ui.run_steps(3);
+}
+
+fn write(ui: &mut Ui, text: &str) {
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            keys(ui, Modifiers::NONE, Key::Enter);
+        }
+        if !line.is_empty() {
+            ui.event(Event::Text(line.to_owned()));
+            ui.run_steps(2);
+        }
+    }
+}
+
+fn click(ui: &mut Ui, label: &str) {
+    ui.get_by_label(label).click();
+    ui.run_steps(4);
+}
+
+fn body(ui: &Ui) -> &str {
+    &ui.state().note.as_ref().expect("no open note").body
+}
+
+fn focus_body(ui: &mut Ui) {
+    let id = body_id(ui.state().note.as_ref().unwrap().id);
+    ui.ctx.memory_mut(|m| m.request_focus(id));
+    ui.run_steps(2);
+}
+
+#[test]
+fn write_a_note_from_scratch() {
+    let mut ui = start("write", |_| {});
+    keys(&mut ui, Modifiers::COMMAND, Key::N);
+    write(&mut ui, "Shopping\n- milk\neggs\n\nDone");
+    assert_eq!(ui.state().note.as_ref().unwrap().title, "Shopping");
+    assert_eq!(body(&ui), "- milk\n- eggs\nDone");
+    // Autosave happens without any further input.
+    std::thread::sleep(std::time::Duration::from_millis(850));
+    ui.run_steps(2);
+    let state = ui.state();
+    assert!(state.unsaved_since.is_none());
+    let id = state.note.as_ref().unwrap().id;
+    assert_eq!(state.store.note(id).unwrap().unwrap().body, "- milk\n- eggs\nDone");
+    assert_eq!(state.list[0].title, "Shopping");
+}
+
+#[test]
+fn formatting_and_undo() {
+    let mut ui = start("format", |s| {
+        s.create_note(None, "n", "hello").unwrap();
+    });
+    focus_body(&mut ui);
+    keys(&mut ui, Modifiers::COMMAND, Key::A);
+    keys(&mut ui, Modifiers::COMMAND, Key::B);
+    assert_eq!(body(&ui), "**hello**");
+    // The selection survives, so other formats can be stacked and removed.
+    keys(&mut ui, Modifiers::COMMAND, Key::I);
+    assert_eq!(body(&ui), "***hello***");
+    keys(&mut ui, Modifiers::COMMAND, Key::I);
+    click(&mut ui, "Quote");
+    assert_eq!(body(&ui), "> **hello**");
+    keys(&mut ui, Modifiers::COMMAND, Key::Z);
+    assert_ne!(body(&ui), "> **hello**");
+    for _ in 0..5 {
+        keys(&mut ui, Modifiers::COMMAND, Key::Z);
+    }
+    assert_eq!(body(&ui), "hello");
+}
+
+#[test]
+fn trash_restore_and_delete() {
+    let mut ui = start("trash", |s| {
+        s.create_note(None, "Keep", "").unwrap();
+        s.create_note(None, "Toss", "").unwrap();
+    });
+    click(&mut ui, "Toss");
+    let id = ui.state().note.as_ref().unwrap().id;
+    click(&mut ui, "More");
+    click(&mut ui, "Move to Trash");
+    assert_eq!(ui.state().note.as_ref().unwrap().title, "Keep");
+    ui.state_mut().actions.push(Action::Show(View::Trash));
+    ui.run_steps(3);
+    assert!(ui.state().note.as_ref().unwrap().trashed);
+    click(&mut ui, "Restore");
+    assert!(!ui.state().store.note(id).unwrap().unwrap().trashed);
+
+    ui.state_mut().actions.push(Action::Trash(id));
+    ui.run_steps(3);
+    click(&mut ui, "Empty Trash");
+    click(&mut ui, "Cancel");
+    assert!(ui.state().store.note(id).unwrap().is_some());
+    click(&mut ui, "Empty Trash");
+    click(&mut ui, "Delete all");
+    assert!(ui.state().store.note(id).unwrap().is_none());
+}
+
+#[test]
+fn notebooks_and_tags() {
+    let mut ui = start("organise", |s| {
+        s.create_note(None, "n", "").unwrap();
+    });
+    keys(&mut ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::N);
+    write(&mut ui, "Work\n");
+    assert!(ui.state().dialog.is_none());
+    assert!(matches!(ui.state().view, View::Notebook(_)));
+    keys(&mut ui, Modifiers::COMMAND, Key::N);
+    write(&mut ui, "Plan");
+    assert!(ui.state().note.as_ref().unwrap().notebook_id.is_some());
+
+    ui.ctx.memory_mut(|m| m.request_focus(eframe::egui::Id::unique("tag-input")));
+    ui.run_steps(2);
+    write(&mut ui, "#urgent\nsoon\n");
+    assert_eq!(ui.state().note.as_ref().unwrap().tags, ["soon", "urgent"]);
+    assert_eq!(ui.state().note.as_ref().unwrap().title, "Plan");
+    click(&mut ui, "# soon  ×");
+    assert_eq!(ui.state().note.as_ref().unwrap().tags, ["urgent"]);
+
+    // A duplicate name keeps the dialog open and explains why.
+    keys(&mut ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::N);
+    write(&mut ui, "work\n");
+    assert!(ui.state().dialog.is_some());
+    assert!(ui.state().status.as_ref().unwrap().error);
+}
+
+#[test]
+fn preview_tasks_and_wiki_links() {
+    let mut ui = start("preview", |s| {
+        s.create_note(None, "n", "é [[Other|o]]\n\n- [ ] one [[Other]]\n- [ ] two").unwrap();
+    });
+    keys(&mut ui, Modifiers::COMMAND, Key::M);
+    keys(&mut ui, Modifiers::COMMAND, Key::M);
+    assert!(ui.state().mode == Mode::Read);
+    let boxes: Vec<_> = ui.get_all_by_role(eframe::egui::Role::CheckBox).collect();
+    assert_eq!(boxes.len(), 2);
+    boxes[1].click();
+    drop(boxes);
+    ui.run_steps(3);
+    assert_eq!(body(&ui), "é [[Other|o]]\n\n- [ ] one [[Other]]\n- [x] two");
+    click(&mut ui, "o");
+    assert_eq!(ui.state().note.as_ref().unwrap().title, "Other");
+    assert_eq!(ui.state().list.len(), 2);
+}
+
+#[test]
+fn switcher_and_search() {
+    let mut ui = start("switch", |s| {
+        s.create_note(None, "Alpha", "needle in here").unwrap();
+        s.create_note(None, "Beta", "").unwrap();
+    });
+    keys(&mut ui, Modifiers::COMMAND, Key::P);
+    write(&mut ui, "alp\n");
+    assert_eq!(ui.state().note.as_ref().unwrap().title, "Alpha");
+    keys(&mut ui, Modifiers::COMMAND, Key::P);
+    write(&mut ui, "Gamma\n");
+    assert_eq!(ui.state().note.as_ref().unwrap().title, "Gamma");
+    keys(&mut ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    write(&mut ui, "need\n");
+    assert_eq!(ui.state().list.len(), 1);
+    assert_eq!(ui.state().note.as_ref().unwrap().title, "Alpha");
+}
+
+#[test]
+fn find_and_replace() {
+    let mut ui = start("find", |s| {
+        s.create_note(None, "n", "Cat cat dog CAT").unwrap();
+    });
+    keys(&mut ui, Modifiers::COMMAND, Key::F);
+    write(&mut ui, "cat");
+    ui.get_by_label("1 of 3");
+    keys(&mut ui, Modifiers::NONE, Key::Enter);
+    ui.get_by_label("2 of 3");
+    ui.state_mut().find.replacement = "ox".into();
+    click(&mut ui, "Replace");
+    assert_eq!(body(&ui), "Cat ox dog CAT");
+    click(&mut ui, "Replace all");
+    assert_eq!(body(&ui), "ox ox dog ox");
+    keys(&mut ui, Modifiers::NONE, Key::Escape);
+    assert!(!ui.state().find.open);
+}
+
+#[test]
+fn abandoned_notes_are_dropped_but_edited_ones_kept() {
+    let mut ui = start("abandon", |s| {
+        s.create_note(None, "First", "").unwrap();
+    });
+    keys(&mut ui, Modifiers::COMMAND, Key::N);
+    assert_eq!(ui.state().list.len(), 2);
+    click(&mut ui, "First");
+    assert_eq!(ui.state().list.len(), 1);
+}
+
+#[test]
+fn failed_saves_never_discard_text() {
+    let mut ui = start("fail", |s| {
+        s.create_note(None, "Note A", "").unwrap();
+        s.create_note(None, "Note B", "").unwrap();
+    });
+    click(&mut ui, "Note B");
+    focus_body(&mut ui);
+    write(&mut ui, "precious");
+    let id = ui.state().note.as_ref().unwrap().id;
+    // Pull the row out from under the editor, so that saving fails.
+    ui.state().store.delete_note(id).unwrap();
+    click(&mut ui, "Note A");
+    assert_eq!(body(&ui), "precious");
+    assert!(ui.state().unsaved_since.is_some());
+    assert!(ui.state().status.as_ref().unwrap().error);
+}
+
+#[test]
+fn narrow_windows_show_one_pane() {
+    let mut ui = start("narrow", |s| {
+        s.create_note(None, "First", "").unwrap();
+        s.create_notebook("Work").unwrap();
+    });
+    ui.set_size([400.0, 800.0].into());
+    ui.run_steps(3);
+    assert!(ui.query_by_label("More").is_none());
+    click(&mut ui, "First");
+    assert_eq!(ui.state().pane, Pane::Note);
+    click(&mut ui, "Back");
+    click(&mut ui, "Folders");
+    click(&mut ui, "Work");
+    assert_eq!(ui.state().pane, Pane::List);
+    click(&mut ui, "New");
+    write(&mut ui, "Plan\nbody");
+    assert_eq!(body(&ui), "body");
+    // The back button retraces these steps, then leaves the app.
+    assert!(ui.state_mut().go_back());
+    assert_eq!(ui.state().pane, Pane::List);
+    assert!(ui.state_mut().go_back());
+    ui.run_steps(3);
+    assert_eq!(ui.state().view, View::All);
+    assert!(!ui.state_mut().go_back());
+}
+
+/// Renders the main screens to `HEXANOTES_SHOTS`, for looking at them.
+#[test]
+#[ignore = "needs a GPU and HEXANOTES_SHOTS"]
+fn screenshots() {
+    let out = PathBuf::from(std::env::var_os("HEXANOTES_SHOTS").expect("HEXANOTES_SHOTS"));
+    let mut ui = start_with("shots", true, |s| {
+        let work = s.create_notebook("Work").unwrap();
+        let home = s.create_notebook("Home & garden").unwrap();
+        for (nb, title, text) in [
+            (Some(home), "Tomato varieties", "San Marzano for sauce, Sungold for snacking."),
+            (Some(work), "Quarterly planning", "Budget, hiring and the roadmap for spring."),
+            (None, "A very long title that will certainly not fit in the narrow note list", ""),
+            (Some(work), "Meeting notes", "## Agenda\n- budget\n- roadmap"),
+        ] {
+            let id = s.create_note(nb, title, text).unwrap();
+            s.add_tag(id, "planning").unwrap();
+            s.set_pinned(id, title.starts_with("Quart")).unwrap();
+        }
+        let text = include_str!("welcome.md").to_owned()
+            + "\n```rust\nfn main() { println!(\"hi\"); }\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n![pic](attachments/icon.png)\n";
+        let id = s.create_note(None, "Welcome to HexaNotes", &text).unwrap();
+        s.add_tag(id, "intro").unwrap();
+    });
+    let attachments = data_dir("shots").join("attachments");
+    std::fs::create_dir_all(&attachments).unwrap();
+    std::fs::write(attachments.join("icon.png"), include_bytes!("../assets/icon.png")).unwrap();
+    click(&mut ui, "Welcome to HexaNotes");
+    let shot = |ui: &mut Ui, name: &str| {
+        ui.run_steps(12);
+        ui.render().unwrap().save(out.join(format!("{name}.png"))).unwrap();
+    };
+    for theme in [Theme::Dark, Theme::Light] {
+        ui.ctx.set_theme(theme);
+        ui.state_mut().mode = Mode::Split;
+        shot(&mut ui, &format!("{theme:?}-split"));
+    }
+    ui.ctx.set_theme(Theme::Dark);
+    ui.state_mut().mode = Mode::Edit;
+    ui.state_mut().find.open = true;
+    ui.state_mut().find.query = "note".into();
+    shot(&mut ui, "Dark-find");
+    ui.state_mut().actions.push(Action::Ask(Dialog::switcher()));
+    shot(&mut ui, "Dark-switcher");
+    ui.state_mut().dialog = Some(Dialog::Help);
+    shot(&mut ui, "Dark-help");
+    ui.state_mut().dialog = None;
+    ui.state_mut().find.open = false;
+    ui.set_size([800.0, 420.0].into());
+    shot(&mut ui, "Dark-small");
+    ui.ctx.set_theme(Theme::Light);
+    ui.state_mut().mode = Mode::Read;
+    ui.set_size([1000.0, 1150.0].into());
+    shot(&mut ui, "Light-read");
+    ui.set_size([400.0, 800.0].into());
+    for pane in [Pane::Folders, Pane::List, Pane::Note] {
+        ui.state_mut().pane = pane;
+        ui.state_mut().mode = Mode::Edit;
+        shot(&mut ui, &format!("Phone-{pane:?}"));
+    }
+    std::fs::remove_dir_all(data_dir("shots")).unwrap();
+}
