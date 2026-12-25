@@ -53,6 +53,8 @@ pub enum Action {
     /// Opens the note with this title, creating it if needed.
     OpenTitle(String),
     New,
+    /// Opens the note of this day, creating it if needed.
+    Today,
     TogglePin(i64),
     Trash(i64),
     Restore(i64),
@@ -128,6 +130,8 @@ pub struct App {
     pub sidebar: Sidebar,
     pub list: Vec<Summary>,
     pub note: Option<Note>,
+    /// Other notes that link to the open one.
+    pub backlinks: Vec<(i64, String)>,
     pub unsaved_since: Option<Instant>,
     /// The open note was just created and never touched; drop it if left empty.
     untouched: bool,
@@ -187,6 +191,7 @@ impl App {
             sidebar: Sidebar::default(),
             list: Vec::new(),
             note: None,
+            backlinks: vec![],
             unsaved_since: None,
             untouched: false,
             tag_input: String::new(),
@@ -252,6 +257,18 @@ impl App {
         if let Some(sidebar) = self.check(sidebar) {
             self.sidebar = sidebar;
         }
+        self.find_backlinks();
+    }
+
+    fn find_backlinks(&mut self) {
+        let Some((id, title)) = self.note.as_ref().map(|n| (n.id, n.title.clone())) else {
+            return self.backlinks.clear();
+        };
+        let found = self.store.linking_to(&title);
+        if let Some(mut found) = self.check(found) {
+            found.retain(|(other, _)| *other != id);
+            self.backlinks = found;
+        }
     }
 
     /// Writes pending changes to disk.
@@ -307,6 +324,7 @@ impl App {
         if self.note.is_some() {
             self.remember("last_note", &id.to_string());
         }
+        self.find_backlinks();
     }
 
     pub fn reload_note(&mut self) {
@@ -391,6 +409,10 @@ impl App {
                     }
                     None => {}
                 }
+            }
+            Action::Today => {
+                let title = Local::now().format("%Y-%m-%d").to_string();
+                self.actions.push(Action::OpenTitle(title));
             }
             Action::New => {
                 if self.create("") {
@@ -695,6 +717,7 @@ impl App {
             (ctrl_shift, Key::Num8, Action::Format(Format::Line(Line::Bullet))),
             (ctrl_shift, Key::Num9, Action::Format(Format::Line(Line::Task))),
             (ctrl, Key::N, Action::New),
+            (ctrl, Key::D, Action::Today),
             (ctrl, Key::P, Action::Ask(Dialog::switcher())),
             (ctrl, Key::B, Action::Format(Format::Wrap("**"))),
             (ctrl, Key::I, Action::Format(Format::Wrap("*"))),

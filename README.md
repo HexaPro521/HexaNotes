@@ -9,7 +9,8 @@ web, written in Rust ([egui](https://github.com/emilk/egui) + SQLite). No accoun
 - Edit, Split and Read views; tick tasks directly in the preview
 - Notebooks, tags, pinned notes, and a Trash with restore
 - Full-text search across all notes, find and replace within one
-- `[[Wiki links]]` between notes, created on first click
+- `[[Wiki links]]` between notes, created on first click; each note lists the notes that link to it
+- A note for every day, one click or `Ctrl+D` away
 - Images, stored alongside your notes (drop them onto the window)
 - Import `.md`, `.txt` and `.zip`; export one note as Markdown, or everything as a `.hexanotes` file
   (a zip of Markdown files and images)

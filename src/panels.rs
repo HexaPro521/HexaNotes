@@ -64,6 +64,11 @@ impl App {
                 }
             }
 
+            let today = nav_row(ui, false, "Today's note", 0);
+            if today.on_hover_text(shortcut("A note for this day (Ctrl+D)")).clicked() {
+                self.actions.push(Action::Today);
+            }
+
             section(ui, "Notebooks", |ui| {
                 let add = ui.add(Button::new("+").frame_when_inactive(false));
                 if add.on_hover_text(shortcut("New notebook (Ctrl+Shift+N)")).clicked() {
@@ -798,6 +803,21 @@ impl App {
                     let chars = note.body.chars().count();
                     let counts = format!("{words} words  ·  {chars} characters");
                     ui.label(RichText::new(counts).small().weak());
+                    let n = self.backlinks.len();
+                    if n > 0 && !note.trashed {
+                        let text = if n == 1 { "1 note links here".into() } else { format!("{n} notes link here") };
+                        ui.menu_button(RichText::new(text).small(), |ui| {
+                            ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                                for (id, title) in &self.backlinks {
+                                    let title = if title.is_empty() { "Untitled" } else { title };
+                                    if ui.button(title).clicked() {
+                                        self.actions.push(Action::Open(*id));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
                 }
             },
         );

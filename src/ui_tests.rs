@@ -179,6 +179,35 @@ fn preview_tasks_and_wiki_links() {
 }
 
 #[test]
+fn links_lead_back_and_each_day_has_a_note() {
+    let mut ui = start("backlinks", |s| {
+        s.create_note(None, "Paris", "").unwrap();
+        s.create_note(None, "Code", "`[[Paris]]`").unwrap();
+        s.create_note(None, "Trip", "see [[paris|the city]]").unwrap();
+    });
+    assert_eq!(ui.state().store.linking_to("Paris").unwrap().len(), 1);
+    let paris = ui.state().store.id_by_title("Paris").unwrap().unwrap();
+    ui.state_mut().open(paris);
+    ui.run_steps(3);
+    click(&mut ui, "1 note links here");
+    // The menu lies on top of the list, which has this note too.
+    ui.get_all_by_label("Trip").last().unwrap().click();
+    ui.run_steps(4);
+    assert_eq!(ui.state().note.as_ref().unwrap().title, "Trip");
+    assert!(ui.query_by_label("1 note links here").is_none());
+
+    let count = ui.state().sidebar.all;
+    keys(&mut ui, Modifiers::COMMAND, Key::D);
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    assert_eq!(ui.state().note.as_ref().unwrap().title, today);
+    let id = ui.state().note.as_ref().unwrap().id;
+    ui.state_mut().open(paris);
+    click(&mut ui, "Today's note");
+    assert_eq!(ui.state().note.as_ref().unwrap().id, id);
+    assert_eq!(ui.state().sidebar.all, count + 1);
+}
+
+#[test]
 fn switcher_and_search() {
     let mut ui = start("switch", |s| {
         s.create_note(None, "Alpha", "needle in here").unwrap();

@@ -277,6 +277,7 @@ fn help(ui: &mut Ui, graphics: &str) -> bool {
         for (keys, what) in [
             (if WEB { "Alt+N" } else { "Ctrl+N" }, "New note"),
             (if WEB { "Alt+Shift+N" } else { "Ctrl+Shift+N" }, "New notebook"),
+            ("Ctrl+D", "Today's note"),
             ("Ctrl+P", "Go to note"),
             ("Ctrl+Shift+F", "Search notes"),
             ("Ctrl+F", "Find and replace in note"),

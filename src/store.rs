@@ -354,6 +354,28 @@ impl Store {
             .optional()
     }
 
+    /// The notes that link to this title, most recently edited first.
+    pub fn linking_to(&self, title: &str) -> Result<Vec<(i64, String)>> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, title, body FROM notes WHERE trashed = 0 AND instr(body, '[[') > 0 ORDER BY updated DESC",
+        )?;
+        let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?)))?;
+        let mut found = vec![];
+        for note in all {
+            let (id, name, body) = note?;
+            let links = crate::markdown::resolve_wiki_links(&body).links;
+            // The same comparison as `id_by_title`.
+            if links.iter().any(|(_, t)| t.eq_ignore_ascii_case(title)) {
+                found.push((id, name));
+            }
+        }
+        Ok(found)
+    }
+
     // ---- notebooks and sidebar ----
 
     pub fn create_notebook(&self, name: &str) -> Result<i64> {
