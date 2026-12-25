@@ -62,10 +62,11 @@ Android NDK, or uses LLVM's. The result in `dist\web` is a set of static files f
 host. It has to be served over HTTPS (or from `localhost`) to work offline and to stop two
 tabs from overwriting each other's notes.
 
-The site is live at <https://hexanotes.netlify.app>. To update it after building:
+The site is live at <https://hexapro521.github.io/HexaNotes/>. To update it:
 
 ```
-netlify deploy --prod --no-build --dir dist/web --site hexanotes.netlify.app
+..\release.ps1 HexaNotes -For web
+..\release.ps1 HexaNotes -Site
 ```
 
 Notes are kept in the browser. Clearing the site's data deletes them, so export regularly.
