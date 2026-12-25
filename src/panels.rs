@@ -107,7 +107,7 @@ impl App {
             ui.set_min_width(200.0);
             for (label, action) in [
                 ("Import notes…", Action::Import),
-                ("Export all as .zip…", Action::ExportZip),
+                ("Export all as .hexanotes…", Action::ExportZip),
                 #[cfg(not(target_arch = "wasm32"))]
                 ("Export all to a folder…", Action::ExportFolder),
                 #[cfg(not(target_arch = "wasm32"))]

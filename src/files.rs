@@ -15,6 +15,9 @@ pub const ATTACHMENTS: &str = "attachments";
 pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp"];
 pub const NOTE_EXTENSIONS: &[&str] = &["md", "markdown", "txt"];
 
+/// All notes in one file: a zip of Markdown files and their images, under the app's own file type.
+pub const ARCHIVE_EXTENSIONS: &[&str] = &[hexa_ui::NOTES.ext, "zip"];
+
 /// Stops a malicious archive from filling the memory.
 const MAX_UNZIPPED: u64 = 500 << 20;
 #[cfg(not(target_arch = "wasm32"))]
@@ -109,7 +112,7 @@ pub struct Imported {
     pub failed: Vec<String>,
 }
 
-/// Imports a note, or every note in a `.zip`.
+/// Imports a note, or every note in a `.hexanotes` file or `.zip`.
 pub fn import(
     store: &Store,
     platform: &mut Platform,
@@ -121,7 +124,7 @@ pub fn import(
         Ok(id) => done.ids.push(id),
         Err(e) => done.failed.push(format!("{name} ({e})")),
     };
-    if has_extension(Path::new(&file.name), &["zip"]) {
+    if has_extension(Path::new(&file.name), ARCHIVE_EXTENSIONS) {
         match unzip(&file.bytes) {
             Ok((notes, attachments)) => {
                 if notes.is_empty() {
@@ -446,10 +449,10 @@ mod tests {
 
         // Both our own archive and a zipped copy of an exported folder work.
         let wrapped = files.iter().map(|(p, b)| (format!("Export/{p}"), b.clone())).collect();
-        for files in [files, wrapped] {
+        for (name, files) in [("x.hexanotes", files), ("x.zip", wrapped)] {
             let s2 = Store::in_memory();
             let file =
-                Incoming { name: "x.zip".into(), bytes: zip(&files).unwrap(), ..Default::default() };
+                Incoming { name: name.into(), bytes: zip(&files).unwrap(), ..Default::default() };
             let done = import(&s2, &mut there, &file, None);
             assert!(done.failed.is_empty(), "{:?}", done.failed);
             assert_eq!(done.ids.len(), 3);

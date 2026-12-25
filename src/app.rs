@@ -150,9 +150,9 @@ impl App {
     pub fn new(ctx: &Context, store: Store, platform: Platform) -> Self {
         crate::theme::install(ctx);
         ctx.set_theme(match store.setting("theme").as_deref() {
-            Some("dark") => ThemePreference::Dark,
+            Some("system") => ThemePreference::System,
             Some("light") => ThemePreference::Light,
-            _ => ThemePreference::System,
+            _ => ThemePreference::Dark,
         });
         let animations = match store.setting("animations") {
             Some(choice) => choice == "on",
@@ -572,7 +572,7 @@ impl App {
             if files::has_extension(path, files::IMAGE_EXTENSIONS) {
                 self.insert_image(ctx, &file);
             } else if files::has_extension(path, files::NOTE_EXTENSIONS)
-                || files::has_extension(path, &["zip"])
+                || files::has_extension(path, files::ARCHIVE_EXTENSIONS)
             {
                 let one = files::import(&self.store, &mut self.platform, &file, notebook);
                 done.ids.extend(one.ids);
@@ -822,6 +822,7 @@ impl eframe::App for App {
         let side = |fill| Frame::NONE.fill(fill).inner_margin(Margin::symmetric(8, 0));
         #[cfg(target_arch = "wasm32")]
         self.platform.set_page_color(panel, ui.visuals().dark_mode);
+        hexa_ui::strip(ui, &hexa_ui::NOTES);
         self.compact = ui.available_width() < COMPACT_WIDTH;
         if self.compact {
             self.compact_ui(ui);

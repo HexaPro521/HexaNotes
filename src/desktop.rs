@@ -127,7 +127,7 @@ fn run() -> files::Result<()> {
     let lock = File::create(dir.join("hexanotes.lock"))?;
     match lock.try_lock() {
         Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Err("HexaNotes is already running.".into()),
+        Err(TryLockError::WouldBlock) => return Err("HexaNotes is already running. To add a file, drop it onto that window.".into()),
         Err(TryLockError::Error(e)) => return Err(e.into()),
     }
     let store = store::Store::open(&dir.join("notes.db")).map_err(|e| {
@@ -138,14 +138,13 @@ fn run() -> files::Result<()> {
     })?;
     let backup = files::daily_backup(&store, &dir);
 
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))?;
     let graphics = Graphics::chosen();
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("hexanotes") // Links the window to hexanotes.desktop on Linux.
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([360.0, 420.0])
-            .with_icon(icon),
+            .with_icon(hexa_ui::window_icon(&hexa_ui::NOTES)),
         persistence_path: Some(dir.join("window.ron")),
         ..Default::default()
     };
@@ -166,6 +165,10 @@ fn run() -> files::Result<()> {
                 None => "OpenGL".to_owned(),
             };
             eprintln!("Graphics: {}", app.graphics);
+            // Files opened with the app, such as a .hexanotes that was double-clicked.
+            for file in std::env::args_os().skip(1) {
+                app.platform.receive(file.as_ref());
+            }
             if let Err(e) = backup {
                 app.error(format!("Today's backup failed: {e}"));
             }

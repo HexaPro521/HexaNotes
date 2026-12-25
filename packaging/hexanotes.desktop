@@ -2,9 +2,10 @@
 Type=Application
 Name=HexaNotes
 Comment=Markdown note-taking app
-Exec=hexanotes
+Exec=hexanotes %F
 Icon=hexanotes
 Terminal=false
 Categories=Office;Utility;
+MimeType=application/x-hexanotes;
 Keywords=notes;markdown;
 StartupWMClass=hexanotes

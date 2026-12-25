@@ -3,18 +3,12 @@
 use eframe::egui::{
     Context, Id, Ui, Vec2,
     emath::{TSTransform, easing::cubic_out},
-    style::ScrollAnimation,
 };
 use std::fmt::Debug;
 use std::hash::Hash;
 
-const SECONDS: f32 = 0.18;
-
 pub fn set_enabled(ctx: &Context, on: bool) {
-    ctx.all_styles_mut(|style| {
-        style.animation_time = if on { SECONDS } else { 0.0 };
-        style.scroll_animation = if on { ScrollAnimation::default() } else { ScrollAnimation::none() };
-    });
+    hexa_ui::motion(ctx, on);
 }
 
 pub fn enabled(ctx: &Context) -> bool {

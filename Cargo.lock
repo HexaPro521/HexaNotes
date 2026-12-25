@@ -1657,14 +1657,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "hexa-ui"
+version = "1.0.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
 name = "hexanotes"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "dirs",
  "eframe",
  "egui_commonmark",
  "egui_kittest",
+ "hexa-ui",
  "image",
  "js-sys",
  "rfd",

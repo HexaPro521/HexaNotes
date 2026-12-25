@@ -26,6 +26,7 @@ tar -czf "$out/HexaNotes-$version-linux-$arch.tar.gz" --owner=0 --group=0 -C "$w
 deb="$work/deb"
 install -Dm755 "$program" "$deb/usr/bin/hexanotes"
 install -Dm644 packaging/hexanotes.desktop "$deb/usr/share/applications/hexanotes.desktop"
+install -Dm644 "vendor/hexa-ui/mime/hexanotes.xml" "$deb/usr/share/mime/packages/hexanotes.xml"
 install -Dm644 web/icon-512.png "$deb/usr/share/icons/hicolor/512x512/apps/hexanotes.png"
 install -Dm644 assets/fonts/Inter-LICENSE.txt "$deb/usr/share/doc/hexanotes/Inter-LICENSE.txt"
 mkdir "$deb/DEBIAN"

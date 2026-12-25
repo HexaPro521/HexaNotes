@@ -11,14 +11,15 @@ web, written in Rust ([egui](https://github.com/emilk/egui) + SQLite). No accoun
 - Full-text search across all notes, find and replace within one
 - `[[Wiki links]]` between notes, created on first click
 - Images, stored alongside your notes (drop them onto the window)
-- Import `.md`, `.txt` and `.zip`; export one note as Markdown, or everything as a `.zip`
+- Import `.md`, `.txt` and `.zip`; export one note as Markdown, or everything as a `.hexanotes` file
+  (a zip of Markdown files and images)
 - Autosave within a second, plus daily backups on desktop (the last 7 days of use are kept)
 - Light and dark themes, following the system by default
 - Subtle animations, which can be turned off under **Menu > Animations**
 
 Press `F1` in the app for keyboard shortcuts.
 
-Notes are not synced. To move them to another device, use **Menu > Export all as .zip**
+Notes are not synced. To move them to another device, use **Menu > Export all as .hexanotes**
 there and **Menu > Import notes** here.
 
 ## Windows
@@ -93,7 +94,7 @@ Set the version in `Cargo.toml`, commit, and run:
 powershell -ExecutionPolicy Bypass -File tools\release.ps1
 ```
 
-This puts the Windows, Android and website downloads with their checksums in `dist\release`.
+This puts the Windows, Android and website downloads with their checksums in `..\Releases\HexaNotes`.
 Pushing the tag builds the Linux and macOS ones; get them with `gh run download`.
 
 ## Your data on desktop

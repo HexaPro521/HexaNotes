@@ -76,7 +76,7 @@ impl Platform {
                 .add_filter("Images", files::IMAGE_EXTENSIONS)
                 .pick_files(),
             Pick::Notes => {
-                let extensions = [files::NOTE_EXTENSIONS, &["zip"]].concat();
+                let extensions = [files::ARCHIVE_EXTENSIONS, files::NOTE_EXTENSIONS].concat();
                 dialog
                     .set_title("Import notes")
                     .add_filter("Text, Markdown and exported notes", &extensions)
@@ -96,7 +96,7 @@ impl Platform {
         }
     }
 
-    fn receive(&mut self, path: &Path) {
+    pub fn receive(&mut self, path: &Path) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -148,8 +148,9 @@ impl Platform {
         let picked = rfd::FileDialog::new()
             .set_parent(frame)
             .set_title("Export all notes")
+            .add_filter("HexaNotes archive", &[hexa_ui::NOTES.ext])
             .add_filter("Zip archive", &["zip"])
-            .set_file_name(format!("{name}.zip"))
+            .set_file_name(format!("{name}.{}", hexa_ui::NOTES.ext))
             .save_file();
         let Some(path) = picked else { return Ok(None) };
         std::fs::write(&path, bytes)?;

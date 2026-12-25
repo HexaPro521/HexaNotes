@@ -139,7 +139,7 @@ impl Platform {
     pub fn pick(&mut self, _frame: &eframe::Frame, what: Pick) {
         host::pick(match what {
             Pick::Image => "image/*",
-            Pick::Notes => ".md,.markdown,.txt,.zip,text/plain,text/markdown,application/zip",
+            Pick::Notes => ".hexanotes,.md,.markdown,.txt,.zip,text/plain,text/markdown,application/zip",
         });
     }
 
@@ -186,7 +186,7 @@ impl Platform {
     }
 
     pub fn save_zip(&mut self, _frame: &eframe::Frame, name: &str, bytes: &[u8]) -> Result<Option<String>> {
-        host::save_file(&format!("{name}.zip"), "application/zip", bytes);
+        host::save_file(&format!("{name}.{}", hexa_ui::NOTES.ext), "application/octet-stream", bytes);
         Ok(None)
     }
 

@@ -1,11 +1,12 @@
 [package]
 name = "hexanotes"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A fast, local-first Markdown note-taking app for Windows, macOS, Linux, Android and the web"
 
 [dependencies]
+hexa-ui = { path = "vendor/hexa-ui" }
 chrono = "0.4"
 egui_commonmark = { version = "0.27", features = ["better_syntax_highlighting"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
