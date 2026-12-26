@@ -208,6 +208,24 @@ fn links_lead_back_and_each_day_has_a_note() {
 }
 
 #[test]
+fn new_note_from_a_template() {
+    let mut ui = start("template", |s| {
+        let id = s.create_note(None, "Meeting {{date}}", "## Who\n\n## What\n").unwrap();
+        s.add_tag(id, "template").unwrap();
+    });
+    click(&mut ui, "Menu");
+    click(&mut ui, "New from template");
+    // The list of notes has it too; the menu comes last.
+    // The list of notes has it too, behind the menu.
+    ui.get_all_by_label("Meeting {{date}}").next().unwrap().click();
+    ui.run_steps(4);
+    let n = ui.state().note.as_ref().unwrap();
+    assert_eq!(n.title, format!("Meeting {}", chrono::Local::now().format("%Y-%m-%d")));
+    assert_eq!(n.body, "## Who\n\n## What\n");
+    assert_eq!(ui.state().sidebar.all, 2);
+}
+
+#[test]
 fn switcher_and_search() {
     let mut ui = start("switch", |s| {
         s.create_note(None, "Alpha", "needle in here").unwrap();

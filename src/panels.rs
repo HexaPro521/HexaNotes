@@ -38,6 +38,9 @@ fn format_date(ms: i64) -> String {
     }
 }
 
+/// Notes with this tag can be copied as a start for new ones.
+const TEMPLATE: &str = "template";
+
 impl App {
     // ---- sidebar ----
 
@@ -110,6 +113,19 @@ impl App {
     fn app_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Menu", |ui| {
             ui.set_min_width(200.0);
+            ui.menu_button("New from template", |ui| {
+                let all = self.store.list(&View::Tag(TEMPLATE.into()), "", Sort::Title).unwrap_or_default();
+                for t in &all {
+                    if ui.button(if t.title.is_empty() { "Untitled" } else { &t.title }).clicked() {
+                        self.actions.push(Action::NewFrom(t.id));
+                    }
+                }
+                if all.is_empty() {
+                    ui.set_max_width(230.0);
+                    ui.weak("Give any note the tag “template”, and it is offered here. {{date}} and {{time}} in it are filled in.");
+                }
+            });
+            ui.separator();
             for (label, action) in [
                 ("Import notes…", Action::Import),
                 ("Export all as .hexanotes…", Action::ExportZip),

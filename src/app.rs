@@ -53,6 +53,8 @@ pub enum Action {
     /// Opens the note with this title, creating it if needed.
     OpenTitle(String),
     New,
+    /// A copy of a note that is tagged as a template.
+    NewFrom(i64),
     /// Opens the note of this day, creating it if needed.
     Today,
     TogglePin(i64),
@@ -338,6 +340,9 @@ impl App {
     }
 
     fn create(&mut self, title: &str) -> bool {
+        self.create_with(title, "")
+    }
+    fn create_with(&mut self, title: &str, body: &str) -> bool {
         if !self.close_note() {
             return false;
         }
@@ -346,7 +351,7 @@ impl App {
         }
         self.search.clear();
         let notebook = if let View::Notebook(id) = self.view { Some(id) } else { None };
-        let created = self.store.create_note(notebook, title, "");
+        let created = self.store.create_note(notebook, title, body);
         let Some(id) = self.check(created) else { return false };
         if let View::Tag(tag) = &self.view {
             let result = self.store.add_tag(id, tag);
@@ -355,7 +360,7 @@ impl App {
         self.fresh = Some(id);
         self.refresh();
         self.open(id);
-        self.untouched = title.is_empty();
+        self.untouched = title.is_empty() && body.is_empty();
         if self.mode == Mode::Read {
             self.mode = Mode::Edit;
         }
@@ -413,6 +418,17 @@ impl App {
             Action::Today => {
                 let title = Local::now().format("%Y-%m-%d").to_string();
                 self.actions.push(Action::OpenTitle(title));
+            }
+            Action::NewFrom(id) => {
+                let from = self.store.note(id);
+                if let Some(Some(t)) = self.check(from) {
+                    let now = Local::now();
+                    let fill = |s: &str| s.replace("{{date}}", &now.format("%Y-%m-%d").to_string()).replace("{{time}}", &now.format("%H:%M").to_string());
+                    if self.create_with(&fill(&t.title), &fill(&t.body)) {
+                        self.pane = Pane::Note;
+                        ctx.memory_mut(|m| m.request_focus(Id::unique(TITLE_ID)));
+                    }
+                }
             }
             Action::New => {
                 if self.create("") {
