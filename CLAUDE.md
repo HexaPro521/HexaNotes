@@ -1,7 +1,7 @@
 # HexaNotes
 
 HexaNotes is a Markdown note-taking app for Windows, Linux, macOS, Android and the web, written in Rust with egui/eframe.
-It is one of twelve Hexa apps that look and work alike. `README.md` says what it can do.
+It is one of thirteen Hexa apps that look and work alike. `README.md` says what it can do.
 
 ## Code
 - `app.rs`: state, actions, shortcuts. `panels.rs`, `dialogs.rs`: interface. `edit.rs`, `markdown.rs`: text.

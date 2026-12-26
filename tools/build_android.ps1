@@ -12,7 +12,7 @@ Copy-Item -Recurse "$root\dist\web" $site
 Remove-Item "$site\sw.js", "$site\manifest.webmanifest", "$site\icon-512.png", "$site\icon-maskable.png"
 
 $kind = if ($Debuggable) { 'debug' } else { 'release' }
-& "$root\android\gradlew.bat" -p "$root\android" --console=plain -q "assemble$kind"
+& "$root\android\gradlew.bat" -p "$root\android" --no-daemon --console=plain -q "assemble$kind"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $name = if ($Debuggable) { 'HexaNotes-debug.apk' } else { 'HexaNotes.apk' }
 Copy-Item "$root\android\app\build\outputs\apk\$kind\app-$kind.apk" "$root\dist\$name"
