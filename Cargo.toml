@@ -2,6 +2,7 @@
 name = "hexanotes"
 version = "0.8.0"
 edition = "2024"
+license = "0BSD"
 rust-version = "1.95"
 description = "A fast, local-first Markdown note-taking app for Windows, macOS, Linux, Android and the web"
 
