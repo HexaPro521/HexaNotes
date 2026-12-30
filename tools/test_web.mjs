@@ -63,19 +63,19 @@ try {
   check("a second tab refuses to open", true);
   await second.send("Page.close");
 
-  // Menu > Export all as .zip
+  // Menu > Export all as .hexanotes
   await page.click(165, 22);
   if (shots) await page.screenshot(join(shots, "web-menu.png"));
-  await page.click(200, 82);
-  const zip = () => readdirSync(temp).find((f) => f.endsWith(".zip"));
-  check("export downloads a .zip", await waitFor(zip));
+  await page.click(200, 120);
+  const zip = () => readdirSync(temp).find((f) => f.endsWith(".hexanotes"));
+  check("export downloads a .hexanotes file", await waitFor(zip));
 
   // Menu > Import notes, with a file of our own and then the export.
   const importing = async (file) => {
     await page.send("Page.setInterceptFileChooserDialog", { enabled: true });
     const chooser = page.next("Page.fileChooserOpened");
     await page.click(165, 22);
-    await page.click(200, 54);
+    await page.click(200, 93);
     const { backendNodeId } = await chooser;
     await page.send("DOM.setFileInputFiles", { files: [file], backendNodeId });
   };
@@ -90,12 +90,26 @@ try {
 
   // The Image button, then Split view to show it.
   const chooser = page.next("Page.fileChooserOpened");
-  await page.click(522, 122);
+  await page.click(1127, 91);
   const icon = fileURLToPath(new URL("../web/icon-192.png", import.meta.url));
   await page.send("DOM.setFileInputFiles", { files: [icon], backendNodeId: (await chooser).backendNodeId });
   await page.until(stored("](attachments/"), "the image to be stored");
   await page.click(995, 22);
   check("an image can be inserted", true);
+
+  // The Draw button next to it, a line, and Done.
+  await page.click(517, 121);
+  const mouse = (type, x, y) => page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  await mouse("mousePressed", 200, 200);
+  for (let i = 1; i <= 20; i++) await mouse("mouseMoved", 200 + i * 20, 200 + Math.sin(i / 3) * 60);
+  await mouse("mouseReleased", 600, 200);
+  await sleep(200);
+  if (shots) await page.screenshot(join(shots, "web-draw.png"));
+  await page.click(757, 26);
+  await page.until(stored("](attachments/drawing.png)"), "the drawing to be stored");
+  await sleep(500);
+  if (shots) await page.screenshot(join(shots, "web-drawn.png"));
+  check("a drawing can be made", true);
 
   await sleep(1000);
   await page.send("Page.reload");

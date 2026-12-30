@@ -21,6 +21,7 @@ pub enum Dialog {
     Switcher { query: String, selected: usize },
     Help,
     SaveFailed { error: String },
+    DropDrawing,
 }
 
 impl Dialog {
@@ -88,6 +89,9 @@ impl App {
                 );
                 confirm(ui, "Quit without saving?", &text, "Quit anyway")
             }
+            Dialog::DropDrawing => {
+                confirm(ui, "Close without saving?", "What you drew since you opened this drawing is lost.", "Close without saving")
+            }
             Dialog::Switcher { query, selected } => {
                 return self.switcher(ui, query, selected, opened);
             }
@@ -146,6 +150,7 @@ impl App {
                 self.quitting = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
+            Dialog::DropDrawing => self.close_drawing(ctx, false),
             Dialog::Switcher { .. } | Dialog::Help => {}
         }
         true

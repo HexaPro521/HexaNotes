@@ -12,6 +12,7 @@ web, written in Rust ([egui](https://github.com/emilk/egui) + SQLite). No accoun
 - `[[Wiki links]]` between notes, created on first click; each note lists the notes that link to it
 - Templates: any note tagged `template` can be copied from **Menu > New from template**, with the date filled in
 - A note for every day, one click or `Ctrl+D` away
+- Drawings: write and draw with a pen, a finger or the mouse, on plain, lined or squared paper, and change them later
 - Images, stored alongside your notes (drop them onto the window)
 - Import `.md`, `.txt` and `.zip`; export one note as Markdown, or everything as a `.hexanotes` file
   (a zip of Markdown files and images)

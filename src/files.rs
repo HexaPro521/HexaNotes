@@ -247,7 +247,7 @@ pub fn add_image(platform: &mut Platform, name: &str, bytes: &[u8]) -> Result<St
 }
 
 /// Stores a file with the attachments and returns the link to use for it.
-fn store_attachment(platform: &mut Platform, name: &str, bytes: &[u8]) -> Result<String> {
+pub fn store_attachment(platform: &mut Platform, name: &str, bytes: &[u8]) -> Result<String> {
     let path = Path::new(name);
     // Keep names plain, so they need no escaping inside Markdown links.
     let stem: String = path

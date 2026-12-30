@@ -568,8 +568,9 @@ impl App {
             ],
         ];
         // On a narrow window this is a single line that can be swiped.
+        let compact = self.compact;
         let layout = |ui: &mut Ui, content: &mut dyn FnMut(&mut Ui)| {
-            if self.compact {
+            if compact {
                 ScrollArea::horizontal().id_salt("toolbar").show(ui, |ui| ui.horizontal(content));
             } else {
                 ui.horizontal_wrapped(content);
@@ -593,6 +594,7 @@ impl App {
             if image.on_hover_text("Insert an image, or drop one here").clicked() {
                 chosen.push(Action::InsertImage);
             }
+            self.drawing_menu(ui, true);
         });
         self.actions.extend(chosen);
     }
@@ -736,6 +738,9 @@ impl App {
 
     /// The rendered note. Tasks can be ticked when `editable`.
     fn preview_ui(&mut self, ui: &mut Ui, editable: bool) {
+        if editable && self.mode == Mode::Read && self.note.as_ref().is_some_and(|n| !crate::draw::links(&n.body).is_empty()) {
+            self.drawing_menu(ui, false);
+        }
         let Some(note) = &self.note else { return };
         let linked = markdown::resolve_wiki_links(&note.body);
         self.preview_cache.link_hooks_clear();

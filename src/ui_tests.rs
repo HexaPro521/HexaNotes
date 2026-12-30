@@ -341,6 +341,93 @@ fn animations_end_and_can_be_turned_off() {
     assert!(ui.run() <= 5);
 }
 
+fn drag(ui: &mut Ui, points: &[(f32, f32)]) {
+    let paper = ui.get_by_label(crate::draw::PAPER).rect();
+    let at = |(x, y): (f32, f32)| paper.min + eframe::egui::vec2(x, y);
+    let button = |pos, pressed| Event::PointerButton { pos, button: eframe::egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    ui.event(Event::PointerMoved(at(points[0])));
+    ui.step();
+    ui.event(button(at(points[0]), true));
+    ui.step();
+    for p in points {
+        ui.event(Event::PointerMoved(at(*p)));
+    }
+    ui.step();
+    ui.event(button(at(points[points.len() - 1]), false));
+    ui.run_steps(2);
+}
+
+#[test]
+fn draw_and_change_a_drawing() {
+    let mut ui = start("draw", |s| {
+        s.create_note(None, "n", "Before\n\nAfter").unwrap();
+    });
+    focus_body(&mut ui);
+    let ctx = ui.ctx.clone();
+    ui.state_mut().select(&ctx, 6..6);
+    click(&mut ui, "Draw");
+    assert!(ui.query_by_label("Bold").is_none());
+    // Closing empty paper leaves the note alone.
+    click(&mut ui, "Done");
+    assert!(ui.state().drawing.is_none());
+    assert_eq!(body(&ui), "Before\n\nAfter");
+
+    let ctx = ui.ctx.clone();
+    ui.state_mut().select(&ctx, 6..6);
+    click(&mut ui, "Draw");
+    drag(&mut ui, &[(300.0, 100.0), (340.0, 120.0), (420.0, 160.0)]);
+    click(&mut ui, "Marker");
+    click(&mut ui, "Red");
+    drag(&mut ui, &[(300.0, 200.0), (500.0, 200.0)]);
+    let strokes = |ui: &Ui| ui.state().drawing.as_ref().unwrap().page.strokes.len();
+    assert_eq!(strokes(&ui), 2);
+    keys(&mut ui, Modifiers::COMMAND, Key::Z);
+    assert_eq!(strokes(&ui), 1);
+    keys(&mut ui, Modifiers::COMMAND, Key::Y);
+    assert_eq!(strokes(&ui), 2);
+    click(&mut ui, "Done");
+    assert_eq!(body(&ui), "Before\n\n![drawing](attachments/drawing.png)\n\n\nAfter");
+    assert_eq!(ui.state().mode, Mode::Split);
+
+    // Leaving without saving asks first, and keeps the old picture.
+    let reopen = |ui: &mut Ui| {
+        ui.get_by_label("Draw").click();
+        ui.run_steps(4);
+        click(ui, "Change drawing 1");
+    };
+    let before = body(&ui).to_owned();
+    reopen(&mut ui);
+    click(&mut ui, "Eraser");
+    drag(&mut ui, &[(400.0, 190.0), (400.0, 215.0)]);
+    assert_eq!(strokes(&ui), 1);
+    // What was drawn is kept when the app closes or is put away, but can still be dropped.
+    assert!(ui.state_mut().keep_drawing());
+    assert_ne!(body(&ui), before);
+    keys(&mut ui, Modifiers::NONE, Key::Escape);
+    click(&mut ui, "Close without saving");
+    assert!(ui.state().drawing.is_none());
+    assert_eq!(body(&ui), before);
+
+    // On a phone, the system's back button works as well.
+    ui.set_size([390.0, 844.0].into());
+    ui.state_mut().actions.push(Action::Draw(Some("drawing.png".into())));
+    ui.run_steps(4);
+    drag(&mut ui, &[(100.0, 300.0), (200.0, 300.0)]);
+    assert_eq!(strokes(&ui), 3);
+    assert!(ui.state_mut().go_back());
+    ui.run_steps(3);
+    assert!(ui.state().dialog.is_some());
+    assert!(ui.state_mut().go_back());
+    ui.run_steps(3);
+    click(&mut ui, "Done");
+    assert!(body(&ui).contains("(attachments/drawing-1.png)") || body(&ui).contains("(attachments/drawing-2.png)"));
+    // Any other picture isn't a drawing.
+    ui.state_mut().actions.push(Action::Draw(Some("none.png".into())));
+    ui.run_steps(3);
+    assert!(ui.state().drawing.is_none() && ui.state().status.as_ref().unwrap().error);
+    std::fs::remove_dir_all(data_dir("draw")).unwrap();
+}
+
 /// Renders the main screens to `HEXANOTES_SHOTS`, for looking at them.
 #[test]
 #[ignore = "needs a GPU and HEXANOTES_SHOTS"]
@@ -400,5 +487,30 @@ fn screenshots() {
         ui.state_mut().mode = Mode::Edit;
         shot(&mut ui, &format!("Phone-{pane:?}"));
     }
+    ui.ctx.set_theme(Theme::Dark);
+    for (name, size) in [("Draw", [1200.0, 760.0]), ("Phone-draw", [390.0, 844.0])] {
+        ui.set_size(size.into());
+        ui.state_mut().actions.push(Action::Draw(None));
+        ui.run_steps(12);
+        let wave = |y: f32| (0..60).map(|i| (60.0 + i as f32 * 4.0, y + (i as f32 / 5.0).sin() * 30.0)).collect::<Vec<_>>();
+        drag(&mut ui, &wave(80.0));
+        click(&mut ui, "Blue");
+        click(&mut ui, "Thick");
+        drag(&mut ui, &wave(180.0));
+        click(&mut ui, "Marker");
+        click(&mut ui, "Orange");
+        drag(&mut ui, &[(60.0, 260.0), (250.0, 262.0)]);
+        click(&mut ui, "Paper");
+        click(&mut ui, "Lines");
+        shot(&mut ui, name);
+        click(&mut ui, "Done");
+    }
+    ui.set_size([1200.0, 760.0].into());
+    ui.state_mut().mode = Mode::Read;
+    let note = ui.state_mut().note.as_mut().unwrap();
+    note.body = note.body.split_off(note.body.find("![drawing]").unwrap());
+    ui.run_steps(2);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    shot(&mut ui, "Drawn-read");
     std::fs::remove_dir_all(data_dir("shots")).unwrap();
 }

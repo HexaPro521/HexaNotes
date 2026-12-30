@@ -6,6 +6,7 @@ mod app;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 mod dialogs;
+mod draw;
 mod edit;
 mod files;
 mod markdown;

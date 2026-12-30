@@ -75,6 +75,9 @@ pub enum Action {
     Find,
     Format(Format),
     InsertImage,
+    /// Opens a drawing of this note, or empty paper.
+    Draw(Option<String>),
+    CancelDrawing,
     Import,
     Export,
     ExportZip,
@@ -139,6 +142,8 @@ pub struct App {
     untouched: bool,
     pub tag_input: String,
     pub find: Find,
+    /// Covers everything else while it is open.
+    pub drawing: Option<crate::draw::Drawing>,
     pub dialog: Option<Dialog>,
     pub dialog_opened: bool,
     pub status: Option<Status>,
@@ -198,6 +203,7 @@ impl App {
             untouched: false,
             tag_input: String::new(),
             find: Find::default(),
+            drawing: None,
             dialog: None,
             dialog_opened: false,
             status: None,
@@ -540,6 +546,8 @@ impl App {
             }
             Action::Format(format) => self.format(ctx, format),
             Action::InsertImage => self.platform.pick(frame, Pick::Image),
+            Action::CancelDrawing => self.cancel_drawing(ctx),
+            Action::Draw(name) => self.open_drawing(ctx, name),
             Action::Import => self.platform.pick(frame, Pick::Notes),
             Action::Export => {
                 if self.save().is_ok()
@@ -657,7 +665,7 @@ impl App {
     // ---- text editing ----
 
     /// The selection in the editor, as byte offsets into the note body.
-    fn selection(&self, ctx: &Context) -> Range<usize> {
+    pub fn selection(&self, ctx: &Context) -> Range<usize> {
         let Some(note) = &self.note else { return 0..0 };
         if let Some(sel) = self.platform.editor_selection(note.id, &note.body) {
             return sel;
@@ -841,6 +849,9 @@ impl eframe::App for App {
                 ctx.request_repaint_after(AUTOSAVE.saturating_sub(since.elapsed()));
             }
         }
+        if closing && !self.quitting {
+            self.keep_drawing();
+        }
         if closing
             && !self.quitting
             && let Err(error) = self.save()
@@ -852,6 +863,13 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.drawing.is_some() {
+            hexa_ui::strip(ui, &hexa_ui::NOTES);
+            self.compact = ui.available_width() < COMPACT_WIDTH;
+            self.drawing_ui(ui);
+            self.finish_frame(&ctx, frame);
+            return;
+        }
         self.pull();
         self.shortcuts(&ctx);
         self.receive(&ctx);
@@ -971,7 +989,11 @@ impl App {
     /// Stores everything right away, because the page may be about to close.
     #[cfg(target_arch = "wasm32")]
     pub fn flush(&mut self) {
-        self.pull();
+        if self.drawing.is_some() {
+            self.keep_drawing();
+        } else {
+            self.pull();
+        }
         let _ = self.save();
         self.persist();
     }
@@ -980,6 +1002,10 @@ impl App {
     #[cfg(any(test, target_arch = "wasm32"))]
     pub fn go_back(&mut self) -> bool {
         if self.dialog.take().is_some() {
+            return true;
+        }
+        if self.drawing.is_some() {
+            self.actions.push(Action::CancelDrawing);
             return true;
         }
         if !self.compact {
