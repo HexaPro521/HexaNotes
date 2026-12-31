@@ -8,6 +8,7 @@ web, written in Rust ([egui](https://github.com/emilk/egui) + SQLite). No accoun
 - Markdown editor with live highlighting, formatting toolbar, list continuation and undo
 - Edit, Split and Read views; tick tasks directly in the preview
 - Notebooks, tags, pinned notes, and a Trash with restore
+- **Open tasks** (Ctrl+J) shows what is still to do in all notes. Tick it there, or click the title to open the note.
 - Full-text search across all notes, find and replace within one or in all of them (Ctrl+H)
 - Tags inside tags: `work/plans` lies inside `work`, and `work` shows the notes of both
 - Right-click or hold a tag to rename it in all notes or to remove it

@@ -534,6 +534,30 @@ fn a_tag_is_renamed_in_all_notes() {
 }
 
 #[test]
+fn open_tasks_of_all_notes() {
+    let mut ui = start("tasks", |s| {
+        s.create_note(None, "Shop", "é\n- [ ] **milk**\n- [x] bread\n\n```\n- [ ] code\n```\n  - [ ] eggs").unwrap();
+        s.create_note(None, "Empty", "nothing to do, [ ] here").unwrap();
+        s.create_note(None, "Home", "- [ ] windows").unwrap();
+    });
+    click(&mut ui, "Shop");
+    keys(&mut ui, Modifiers::COMMAND, Key::J);
+    for t in ["milk", "eggs", "windows"] {
+        ui.get_by_label(t);
+    }
+    assert!(ui.query_by_label("code").is_none() && ui.query_by_label("bread").is_none());
+    click(&mut ui, "eggs");
+    assert_eq!(body(&ui), "é\n- [ ] **milk**\n- [x] bread\n\n```\n- [ ] code\n```\n  - [x] eggs");
+    click(&mut ui, "windows");
+    // By mistake: once more takes it back.
+    click(&mut ui, "eggs");
+    assert!(body(&ui).ends_with("- [ ] eggs"));
+    click(&mut ui, "Close");
+    click(&mut ui, "Home");
+    assert_eq!(body(&ui), "- [x] windows");
+}
+
+#[test]
 fn text_is_replaced_in_all_notes() {
     let mut ui = start("replace-all", |s| {
         s.create_note(None, "First", "red and red").unwrap();

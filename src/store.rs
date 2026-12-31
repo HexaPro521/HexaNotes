@@ -62,6 +62,39 @@ pub struct Change {
     updated: i64,
 }
 
+/// The open tasks of a note.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tasks {
+    pub id: i64,
+    pub title: String,
+    /// Where the sign between the brackets is, what the task says, and whether it was ticked here.
+    pub tasks: Vec<(usize, String, bool)>,
+}
+
+/// Where the open tasks of a text are, and what they say. Examples in code are left out.
+fn open_tasks(body: &str) -> Vec<(usize, String, bool)> {
+    let (mut out, mut at, mut code) = (vec![], 0, None);
+    for line in body.split_inclusive('\n') {
+        let t = line.trim_start();
+        match code {
+            Some(f) if t.starts_with(f) => code = None,
+            Some(_) => {}
+            None => {
+                if let Some(f) = ["```", "~~~"].into_iter().find(|f| t.starts_with(f)) {
+                    code = Some(f);
+                } else {
+                    let (ws, marker, text) = crate::edit::split_marker(line);
+                    if marker.len() == 6 && marker.ends_with("[ ] ") && !text.trim().is_empty() {
+                        out.push((at + ws.len() + 3, plain_snippet(text), false));
+                    }
+                }
+            }
+        }
+        at += line.len();
+    }
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum View {
     All,
@@ -354,6 +387,26 @@ impl Store {
     pub fn drop_tag(&self, tag: &str) -> Result<()> {
         self.conn.execute(&format!("DELETE FROM note_tags WHERE {WITHIN}"), [tag])?;
         Ok(())
+    }
+
+    /// Open tasks of all notes, those of the newest note first.
+    pub fn tasks(&self) -> Result<Vec<Tasks>> {
+        let mut stmt = self.conn.prepare("SELECT id, title, body FROM notes WHERE trashed = 0 AND body LIKE '%[ ] %' ORDER BY updated DESC")?;
+        let all = stmt.query_map([], |r| Ok(Tasks { id: r.get(0)?, title: r.get(1)?, tasks: open_tasks(&r.get::<_, String>(2)?) }))?;
+        all.filter(|t| t.as_ref().map_or(true, |t| !t.tasks.is_empty())).collect()
+    }
+
+    /// Ticks a task, or takes that back. False if the note was changed in between.
+    pub fn tick(&self, id: i64, at: usize, on: bool) -> Result<bool> {
+        let body: Option<String> = self.conn.query_row("SELECT body FROM notes WHERE id = ?1 AND trashed = 0", [id], |r| r.get(0)).optional()?;
+        let Some(mut body) = body else { return Ok(false) };
+        let (from, to) = if on { ("[ ] ", "x") } else { ("[x] ", " ") };
+        if at == 0 || body.get(at - 1..at + 3) != Some(from) {
+            return Ok(false);
+        }
+        body.replace_range(at..at + 1, to);
+        self.conn.execute("UPDATE notes SET body = ?2, updated = ?3 WHERE id = ?1", params![id, body, now_ms()])?;
+        Ok(true)
     }
 
     /// What replacing a text everywhere would change. The Trash is left out.

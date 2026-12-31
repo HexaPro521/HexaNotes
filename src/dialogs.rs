@@ -3,7 +3,7 @@
 use crate::anim;
 use crate::app::{Action, App};
 use crate::panels::display_title;
-use crate::store::{Replaced, View, clean_tag, tag_within};
+use crate::store::{Replaced, Tasks, View, clean_tag, tag_within};
 use crate::theme::bold;
 use eframe::egui::{
     self, Align, Align2, Button, Context, Frame, Id, Key, Layout, Margin, Modal, Modifiers, RichText, TextEdit,
@@ -25,6 +25,8 @@ pub enum Dialog {
     RenameTag { tag: String, name: String },
     DropTag { tag: String },
     ReplaceAll(Box<ReplaceAll>),
+    /// Open tasks of all notes. None: not looked for yet.
+    Tasks(Option<Vec<Tasks>>),
 }
 
 /// Find and replace in all notes.
@@ -114,6 +116,7 @@ impl App {
                 confirm(ui, "Remove this tag?", &text, "Remove tag")
             }
             Dialog::ReplaceAll(r) => return self.replace_all(ui, r, opened),
+            Dialog::Tasks(t) => return self.tasks(ui, t),
             Dialog::Switcher { query, selected } => {
                 return self.switcher(ui, query, selected, opened);
             }
@@ -189,7 +192,7 @@ impl App {
                     self.tag_changed(tag, View::All);
                 }
             }
-            Dialog::Switcher { .. } | Dialog::Help | Dialog::ReplaceAll(_) => {}
+            Dialog::Switcher { .. } | Dialog::Help | Dialog::ReplaceAll(_) | Dialog::Tasks(_) => {}
         }
         true
     }
@@ -266,6 +269,66 @@ impl App {
                 self.reload_note();
                 self.refresh();
             }
+        }
+        close
+    }
+
+    fn tasks(&mut self, ui: &mut Ui, all: &mut Option<Vec<Tasks>>) -> bool {
+        dialog_title(ui, "Open tasks");
+        if all.is_none() {
+            // What is being written counts too.
+            if self.save().is_err() {
+                return true;
+            }
+            let found = self.store.tasks();
+            *all = Some(self.check(found).unwrap_or_default());
+        }
+        let all = all.as_mut().unwrap();
+        if all.is_empty() {
+            ui.weak("No open tasks. Lines that start with - [ ] in a note are tasks.");
+        }
+        let (mut go, mut ticked) = (None, None);
+        egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.6).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, n) in all.iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(10.0);
+                }
+                if ui.add(Button::new(RichText::new(display_title(&n.title)).font(bold(14.0))).frame(false)).on_hover_text("Open this note").clicked() {
+                    go = Some(n.id);
+                }
+                for (k, (_, text, done)) in n.tasks.iter().enumerate() {
+                    let mut on = *done;
+                    let text = if on { RichText::new(text).strikethrough().weak() } else { RichText::new(text) };
+                    let shown = ui.horizontal_top(|ui| {
+                        let r = ui.checkbox(&mut on, "");
+                        let l = ui.add(egui::Label::new(text).wrap().sense(egui::Sense::click()));
+                        l.clicked() || r.changed()
+                    });
+                    if shown.inner {
+                        ticked = Some((i, k, !*done));
+                    }
+                }
+            }
+        });
+        if let Some((i, k, on)) = ticked {
+            let n = &mut all[i];
+            let result = self.store.tick(n.id, n.tasks[k].0, on);
+            if self.check(result) == Some(true) {
+                n.tasks[k].2 = on;
+                if self.note.as_ref().is_some_and(|open| open.id == n.id) {
+                    self.reload_note();
+                }
+                self.refresh();
+            }
+        }
+        ui.add_space(8.0);
+        let mut close = false;
+        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| close = ui.button("Close").clicked());
+        if let Some(id) = go {
+            self.open(id);
+            self.pane = crate::app::Pane::Note;
+            return true;
         }
         close
     }
@@ -411,6 +474,7 @@ fn help(ui: &mut Ui, graphics: &str) -> bool {
             ("Ctrl+Shift+X", "Strikethrough"),
             (if WEB { "Alt+1 / 2 / 3" } else { "Ctrl+1 / 2 / 3" }, "Headings"),
             ("Ctrl+Shift+7 / 8 / 9", "Numbered / bulleted / task list"),
+            ("Ctrl+J", "Open tasks of all notes"),
             ("Ctrl+K", "Link"),
             ("Ctrl+Shift+K", "Code block"),
             ("Tab / Shift+Tab", "Indent / outdent list items"),

@@ -151,6 +151,7 @@ impl App {
             });
             ui.separator();
             for (label, action) in [
+                ("Open tasks…", Action::Ask(Dialog::Tasks(None))),
                 ("Find and replace in all notes…", Action::Ask(Dialog::ReplaceAll(Default::default()))),
                 ("Import notes…", Action::Import),
                 ("Export all as .hexanotes…", Action::ExportZip),
