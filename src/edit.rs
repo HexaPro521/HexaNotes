@@ -249,6 +249,33 @@ pub fn insert_block(text: &mut String, sel: Sel, block: &str) -> Sel {
 }
 
 /// Case-insensitive search, returning non-overlapping byte ranges.
+/// Replaces a text everywhere, except in where links and pictures lead to. Returns how often.
+pub fn replace_all(text: &str, find: &str, with: &str, exact: bool) -> (String, usize) {
+    let mut found = find_all(text, find);
+    if exact {
+        found.retain(|r| &text[r.clone()] == find);
+    }
+    if found.is_empty() {
+        return (text.to_owned(), 0);
+    }
+    // The parts in `](here)`, and addresses that stand alone.
+    let mut keep: Vec<Range<usize>> = text.match_indices("](").map(|(i, _)| i + 2..text[i + 2..].find([')', '\n']).map_or(text.len(), |n| i + 2 + n)).collect();
+    for start in ["https://", "http://"] {
+        keep.extend(text.match_indices(start).map(|(i, _)| i..text[i..].find(|c: char| c.is_whitespace() || ")>\"".contains(c)).map_or(text.len(), |n| i + n)));
+    }
+    found.retain(|r| !keep.iter().any(|k| r.start < k.end && k.start < r.end));
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for r in &found {
+        out += &text[at..r.start];
+        out += with;
+        at = r.end;
+    }
+    out += &text[at..];
+    (out, found.len())
+}
+
+/// Places of a text, in capitals or not.
 pub fn find_all(text: &str, needle: &str) -> Vec<Range<usize>> {
     let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
     if needle.is_empty() {

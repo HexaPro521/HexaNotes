@@ -48,6 +48,20 @@ CREATE TRIGGER notes_au AFTER UPDATE OF title, body ON notes BEGIN
 END;
 ";
 
+/// A text replaced in many notes: title and text of each, before and after.
+#[derive(Clone, Debug, Default)]
+pub struct Replaced {
+    pub places: usize,
+    pub notes: Vec<Change>,
+}
+#[derive(Clone, Debug)]
+pub struct Change {
+    id: i64,
+    pub before: (String, String),
+    after: (String, String),
+    updated: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum View {
     All,
@@ -284,6 +298,58 @@ impl Store {
         self.conn
             .execute("DELETE FROM note_tags WHERE note_id = ?1 AND tag = ?2", params![id, tag])?;
         Ok(())
+    }
+
+    /// Renames a tag in all notes, also in the Trash. If the new name is a tag already, the two become one.
+    pub fn rename_tag(&self, old: &str, new: &str) -> Result<()> {
+        let all = self.conn.unchecked_transaction()?;
+        if old.eq_ignore_ascii_case(new) {
+            all.execute("UPDATE note_tags SET tag = ?2 WHERE tag = ?1", params![old, new])?;
+        } else {
+            let known: Option<String> = all.query_row("SELECT tag FROM note_tags WHERE tag = ?1 LIMIT 1", [new], |r| r.get(0)).optional()?;
+            all.execute("UPDATE OR IGNORE note_tags SET tag = ?2 WHERE tag = ?1", params![old, known.as_deref().unwrap_or(new)])?;
+            // Notes that had both.
+            all.execute("DELETE FROM note_tags WHERE tag = ?1", [old])?;
+        }
+        all.commit()
+    }
+
+    /// Takes a tag off all notes. The notes stay.
+    pub fn drop_tag(&self, tag: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM note_tags WHERE tag = ?1", [tag])?;
+        Ok(())
+    }
+
+    /// What replacing a text everywhere would change. The Trash is left out.
+    pub fn plan_replace(&self, find: &str, with: &str, exact: bool) -> Result<Replaced> {
+        let mut out = Replaced::default();
+        if find.is_empty() {
+            return Ok(out);
+        }
+        let mut stmt = self.conn.prepare("SELECT id, title, body, updated FROM notes WHERE trashed = 0")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let (title, body): (String, String) = (r.get(1)?, r.get(2)?);
+            let (t, n) = crate::edit::replace_all(&title, find, with, exact);
+            let (b, m) = crate::edit::replace_all(&body, find, with, exact);
+            if n + m > 0 {
+                out.places += n + m;
+                out.notes.push(Change { id: r.get(0)?, before: (title, body), after: (t.replace(['\n', '\r'], " "), b), updated: r.get(3)? });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Carries a plan out, or takes it back. Notes that were changed in between are left alone. Returns how many were changed.
+    pub fn replace(&self, plan: &Replaced, back: bool) -> Result<usize> {
+        let all = self.conn.unchecked_transaction()?;
+        let mut done = 0;
+        for c in &plan.notes {
+            let (from, to, at) = if back { (&c.after, &c.before, c.updated) } else { (&c.before, &c.after, now_ms()) };
+            done += all.execute("UPDATE notes SET title = ?2, body = ?3, updated = ?4 WHERE id = ?1 AND title = ?5 AND body = ?6", params![c.id, to.0, to.1, at, from.0, from.1])?;
+        }
+        all.commit()?;
+        Ok(done)
     }
 
     pub fn list(&self, view: &View, search: &str, sort: Sort) -> Result<Vec<Summary>> {
@@ -537,6 +603,51 @@ mod tests {
     #[test]
     fn snippets_are_plain() {
         assert_eq!(plain_snippet("## Hi\n- [ ] **do** `C#` [[x]]\n> 2 * 3"), "Hi do C# x 2 * 3");
+    }
+
+    #[test]
+    fn tags_are_renamed_everywhere() {
+        let s = Store::in_memory();
+        let n: Vec<i64> = (0..3).map(|i| s.create_note(None, &i.to_string(), "").unwrap()).collect();
+        for (id, tag) in [(n[0], "Work"), (n[1], "work"), (n[1], "Job"), (n[2], "job")] {
+            s.add_tag(id, tag).unwrap();
+        }
+        // Only the spelling: nothing may get lost.
+        s.rename_tag("work", "WORK").unwrap();
+        assert_eq!(s.sidebar().unwrap().tags, [("Job".to_owned(), 2), ("WORK".to_owned(), 2)]);
+        // Into one that is there: the second note had both.
+        s.rename_tag("Work", "job").unwrap();
+        assert_eq!(s.sidebar().unwrap().tags, [("Job".to_owned(), 3)]);
+        s.drop_tag("JOB").unwrap();
+        assert!(s.sidebar().unwrap().tags.is_empty());
+        assert_eq!(s.sidebar().unwrap().all, 3);
+    }
+
+    #[test]
+    fn text_is_replaced_everywhere_and_back() {
+        let s = Store::in_memory();
+        let a = s.create_note(None, "Old plan", "The old one, OLD.\n![](attachments/old.png) [old](https://old.org) [[Old plan]]").unwrap();
+        let b = s.create_note(None, "b", "nothing").unwrap();
+        let c = s.create_note(None, "c", "old").unwrap();
+        s.set_trashed(c, true).unwrap();
+        let p = s.plan_replace("old", "new", false).unwrap();
+        assert_eq!((p.places, p.notes.len()), (5, 1));
+        assert_eq!(s.note(a).unwrap().unwrap().title, "Old plan", "a plan changes nothing");
+        assert_eq!(s.replace(&p, false).unwrap(), 1);
+        let n = s.note(a).unwrap().unwrap();
+        // Addresses and names of files stay, or they would lead nowhere.
+        assert_eq!((n.title.as_str(), n.body.as_str()), ("new plan", "The new one, new.\n![](attachments/old.png) [new](https://old.org) [[new plan]]"));
+        assert_eq!(s.list(&View::All, "new", Sort::Title).unwrap().len(), 1, "the search knows it");
+        assert_eq!(s.note(b).unwrap().unwrap().body, "nothing");
+        assert_eq!(s.replace(&p, true).unwrap(), 1);
+        assert!(s.note(a).unwrap().unwrap().body.starts_with("The old one, OLD."));
+        // Written in after replacing: that is not thrown away.
+        s.replace(&p, false).unwrap();
+        s.save_note(a, "x", "mine").unwrap();
+        assert_eq!(s.replace(&p, true).unwrap(), 0);
+        assert_eq!(s.note(a).unwrap().unwrap().body, "mine");
+        assert_eq!(s.plan_replace("Nothing", "x", true).unwrap().places, 0);
+        assert_eq!(s.plan_replace("Nothing", "x", false).unwrap().places, 1);
     }
 
     #[test]

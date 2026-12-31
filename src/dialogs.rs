@@ -3,7 +3,7 @@
 use crate::anim;
 use crate::app::{Action, App};
 use crate::panels::display_title;
-use crate::store::View;
+use crate::store::{Replaced, View, clean_tag};
 use crate::theme::bold;
 use eframe::egui::{
     self, Align, Align2, Button, Context, Frame, Id, Key, Layout, Margin, Modal, Modifiers, RichText, TextEdit,
@@ -22,6 +22,21 @@ pub enum Dialog {
     Help,
     SaveFailed { error: String },
     DropDrawing,
+    RenameTag { tag: String, name: String },
+    DropTag { tag: String },
+    ReplaceAll(Box<ReplaceAll>),
+}
+
+/// Find and replace in all notes.
+#[derive(Clone, Debug, Default)]
+pub struct ReplaceAll {
+    pub find: String,
+    pub with: String,
+    exact: bool,
+    /// What it would do, counted again when a field changes.
+    plan: Option<Replaced>,
+    done: bool,
+    said: String,
 }
 
 impl Dialog {
@@ -64,10 +79,10 @@ impl App {
     fn dialog_body(&mut self, ui: &mut Ui, dialog: &mut Dialog, opened: bool) -> bool {
         let answer = match dialog {
             Dialog::NewNotebook { name, .. } => {
-                name_form(ui, "New notebook", "Create", name, opened)
+                name_form(ui, "New notebook", "Create", name, "Notebook name", opened)
             }
             Dialog::RenameNotebook { name, .. } => {
-                name_form(ui, "Rename notebook", "Rename", name, opened)
+                name_form(ui, "Rename notebook", "Rename", name, "Notebook name", opened)
             }
             Dialog::DeleteNotebook { name, .. } => {
                 let text = format!("“{name}” will be deleted. Its notes are kept in All notes.");
@@ -92,6 +107,12 @@ impl App {
             Dialog::DropDrawing => {
                 confirm(ui, "Close without saving?", "What you drew since you opened this drawing is lost.", "Close without saving")
             }
+            Dialog::RenameTag { name, .. } => name_form(ui, "Rename tag in all notes", "Rename", name, "Tag", opened),
+            Dialog::DropTag { tag } => {
+                let text = format!("“{tag}” is taken off all notes. The notes themselves stay.");
+                confirm(ui, "Remove this tag?", &text, "Remove tag")
+            }
+            Dialog::ReplaceAll(r) => return self.replace_all(ui, r, opened),
             Dialog::Switcher { query, selected } => {
                 return self.switcher(ui, query, selected, opened);
             }
@@ -151,9 +172,94 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             Dialog::DropDrawing => self.close_drawing(ctx, false),
-            Dialog::Switcher { .. } | Dialog::Help => {}
+            Dialog::RenameTag { tag, name } => {
+                let Some(name) = clean_tag(name) else {
+                    self.error("A tag needs at least one letter or number");
+                    return false;
+                };
+                let result = self.store.rename_tag(tag, &name);
+                if self.check(result).is_some() {
+                    self.tag_changed(tag, View::Tag(name));
+                }
+            }
+            Dialog::DropTag { tag } => {
+                let result = self.store.drop_tag(tag);
+                if self.check(result).is_some() {
+                    self.tag_changed(tag, View::All);
+                }
+            }
+            Dialog::Switcher { .. } | Dialog::Help | Dialog::ReplaceAll(_) => {}
         }
         true
+    }
+
+    fn tag_changed(&mut self, old: &str, now: View) {
+        self.reload_note();
+        if matches!(&self.view, View::Tag(t) if t.eq_ignore_ascii_case(old)) {
+            self.view = now;
+        }
+        self.refresh();
+    }
+
+    fn replace_all(&mut self, ui: &mut Ui, r: &mut ReplaceAll, opened: bool) -> bool {
+        dialog_title(ui, "Find and replace in all notes");
+        let field = |ui: &mut Ui, name: &str, text: &mut String| {
+            let r = ui.add(TextEdit::singleline(text).align(Align2::LEFT_CENTER).hint_text(name).margin(Margin::symmetric(10, 6)).desired_width(f32::INFINITY));
+            r.ctx.accesskit_node_builder(r.id, |a| a.set_label(name));
+            r
+        };
+        let find = field(ui, "Find", &mut r.find);
+        if opened {
+            find.request_focus();
+        }
+        let mut changed = find.changed() | field(ui, "Replace with", &mut r.with).changed();
+        changed |= ui.checkbox(&mut r.exact, "Same capitals only").changed();
+        if changed {
+            (r.plan, r.done) = (None, false);
+            r.said.clear();
+        }
+        if r.plan.is_none() {
+            // What is being written counts too.
+            if self.save().is_err() {
+                return true;
+            }
+            let plan = self.store.plan_replace(&r.find, &r.with, r.exact);
+            r.plan = Some(self.check(plan).unwrap_or_default());
+        }
+        let plan = r.plan.as_ref().unwrap();
+        let many = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        ui.add_space(4.0);
+        if !r.said.is_empty() {
+            ui.label(&r.said);
+        } else if r.find.is_empty() {
+            ui.weak("Looks in titles and texts. Addresses, names of files and the Trash are left alone.");
+        } else {
+            ui.label(if plan.places == 0 { "Found nowhere".into() } else { format!("Found in {}, in {}", many(plan.places, "place"), many(plan.notes.len(), "note")) });
+            let mut names: Vec<&str> = plan.notes.iter().take(5).map(|n| display_title(&n.before.0)).collect();
+            if plan.notes.len() > names.len() {
+                names.push("…");
+            }
+            ui.weak(names.join(", "));
+        }
+        ui.add_space(8.0);
+        let (mut go, mut close) = (false, false);
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let word = if r.done { "Undo" } else { "Replace all" };
+                go = ui.add_enabled(plan.places > 0 && r.said != UNDONE, Button::new(word)).clicked();
+                close = ui.button("Close").clicked();
+            });
+        });
+        if go {
+            let result = self.store.replace(plan, r.done);
+            if let Some(n) = self.check(result) {
+                r.done = !r.done;
+                r.said = if r.done { format!("Replaced in {}", many(n, "note")) } else { UNDONE.into() };
+                self.reload_note();
+                self.refresh();
+            }
+        }
+        close
     }
 
     fn notebook_error(&mut self, e: &rusqlite::Error) -> bool {
@@ -230,6 +336,9 @@ impl App {
     }
 }
 
+/// Said after everything was taken back.
+const UNDONE: &str = "Everything is as it was before";
+
 fn dialog_title(ui: &mut Ui, title: &str) {
     let strong = ui.visuals().strong_text_color();
     ui.label(RichText::new(title).font(bold(17.0)).color(strong));
@@ -257,12 +366,12 @@ fn confirm(ui: &mut Ui, title: &str, text: &str, yes: &str) -> Option<bool> {
     answer(ui, Button::new(RichText::new(yes).color(color)), true)
 }
 
-fn name_form(ui: &mut Ui, title: &str, yes: &str, name: &mut String, opened: bool) -> Option<bool> {
+fn name_form(ui: &mut Ui, title: &str, yes: &str, name: &mut String, hint: &str, opened: bool) -> Option<bool> {
     dialog_title(ui, title);
     let input = ui.add(
         TextEdit::singleline(name)
             .align(Align2::LEFT_CENTER)
-            .hint_text("Notebook name")
+            .hint_text(hint)
             .margin(Margin::symmetric(10, 6))
             .desired_width(f32::INFINITY),
     );
@@ -286,6 +395,7 @@ fn help(ui: &mut Ui, graphics: &str) -> bool {
             ("Ctrl+P", "Go to note"),
             ("Ctrl+Shift+F", "Search notes"),
             ("Ctrl+F", "Find and replace in note"),
+            ("Ctrl+H", "Find and replace in all notes"),
             ("Alt+Up / Alt+Down", "Previous / next note"),
             ("Ctrl+M", "Switch Edit, Split and Read"),
             ("Ctrl+\\", "Show or hide the sidebar"),

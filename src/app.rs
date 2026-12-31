@@ -742,6 +742,7 @@ impl App {
             (ctrl_shift, Key::Num9, Action::Format(Format::Line(Line::Task))),
             (ctrl, Key::N, Action::New),
             (ctrl, Key::D, Action::Today),
+            (ctrl, Key::H, Action::Ask(Dialog::ReplaceAll(Default::default()))),
             (ctrl, Key::P, Action::Ask(Dialog::switcher())),
             (ctrl, Key::B, Action::Format(Format::Wrap("**"))),
             (ctrl, Key::I, Action::Format(Format::Wrap("*"))),

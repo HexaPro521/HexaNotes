@@ -514,3 +514,46 @@ fn screenshots() {
     shot(&mut ui, "Drawn-read");
     std::fs::remove_dir_all(data_dir("shots")).unwrap();
 }
+
+#[test]
+fn a_tag_is_renamed_in_all_notes() {
+    let mut ui = start("rename-tag", |s| {
+        for t in ["a", "b"] {
+            let id = s.create_note(None, t, "").unwrap();
+            s.add_tag(id, "plan").unwrap();
+        }
+    });
+    click(&mut ui, "a");
+    ui.get_all_by_label_contains("# plan").next().unwrap().click_secondary();
+    ui.run_steps(4);
+    click(&mut ui, "Rename…");
+    keys(&mut ui, Modifiers::COMMAND, Key::A);
+    write(&mut ui, "#ideas\n");
+    assert!(ui.state().dialog.is_none());
+    assert_eq!(ui.state().sidebar.tags, [("ideas".to_owned(), 2)]);
+}
+
+#[test]
+fn text_is_replaced_in_all_notes() {
+    let mut ui = start("replace-all", |s| {
+        s.create_note(None, "First", "red and red").unwrap();
+        s.create_note(None, "Second", "Red").unwrap();
+    });
+    click(&mut ui, "First");
+    keys(&mut ui, Modifiers::COMMAND, Key::H);
+    write(&mut ui, "red");
+    ui.get_by_label("Found in 3 places, in 2 notes");
+    ui.get_by_label("Replace with").focus();
+    ui.run_steps(2);
+    write(&mut ui, "blue");
+    click(&mut ui, "Replace all");
+    ui.get_by_label("Replaced in 2 notes");
+    // The open note shows it at once.
+    assert_eq!(body(&ui), "blue and blue");
+    click(&mut ui, "Undo");
+    assert_eq!(body(&ui), "red and red");
+    click(&mut ui, "Same capitals only");
+    ui.get_by_label("Found in 2 places, in 1 note");
+    click(&mut ui, "Close");
+    assert!(ui.state().dialog.is_none());
+}

@@ -103,9 +103,18 @@ impl App {
             }
             for (tag, count) in &self.sidebar.tags {
                 let view = View::Tag(tag.clone());
-                if nav_row(ui, self.view == view, &format!("# {tag}"), *count).clicked() {
+                let row = nav_row(ui, self.view == view, &format!("# {tag}"), *count);
+                if row.clicked() {
                     self.actions.push(Action::Show(view));
                 }
+                row.context_menu(|ui| {
+                    let tag = tag.clone();
+                    if ui.button("Rename…").clicked() {
+                        self.actions.push(Action::Ask(Dialog::RenameTag { name: tag.clone(), tag }));
+                    } else if ui.button("Remove from all notes…").clicked() {
+                        self.actions.push(Action::Ask(Dialog::DropTag { tag }));
+                    }
+                });
             }
         });
     }
@@ -127,6 +136,7 @@ impl App {
             });
             ui.separator();
             for (label, action) in [
+                ("Find and replace in all notes…", Action::Ask(Dialog::ReplaceAll(Default::default()))),
                 ("Import notes…", Action::Import),
                 ("Export all as .hexanotes…", Action::ExportZip),
                 #[cfg(not(target_arch = "wasm32"))]
