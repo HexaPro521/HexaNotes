@@ -66,7 +66,7 @@ try {
   // Menu > Export all as .hexanotes
   await page.click(165, 22);
   if (shots) await page.screenshot(join(shots, "web-menu.png"));
-  await page.click(200, 120);
+  await page.click(200, 147);
   const zip = () => readdirSync(temp).find((f) => f.endsWith(".hexanotes"));
   check("export downloads a .hexanotes file", await waitFor(zip));
 
@@ -75,7 +75,7 @@ try {
     await page.send("Page.setInterceptFileChooserDialog", { enabled: true });
     const chooser = page.next("Page.fileChooserOpened");
     await page.click(165, 22);
-    await page.click(200, 93);
+    await page.click(200, 120);
     const { backendNodeId } = await chooser;
     await page.send("DOM.setFileInputFiles", { files: [file], backendNodeId });
   };
