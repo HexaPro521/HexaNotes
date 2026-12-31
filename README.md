@@ -9,6 +9,7 @@ web, written in Rust ([egui](https://github.com/emilk/egui) + SQLite). No accoun
 - Edit, Split and Read views; tick tasks directly in the preview
 - Notebooks, tags, pinned notes, and a Trash with restore
 - Full-text search across all notes, find and replace within one or in all of them (Ctrl+H)
+- Tags inside tags: `work/plans` lies inside `work`, and `work` shows the notes of both
 - Right-click or hold a tag to rename it in all notes or to remove it
 - `[[Wiki links]]` between notes, created on first click; each note lists the notes that link to it
 - Templates: any note tagged `template` can be copied from **Menu > New from template**, with the date filled in

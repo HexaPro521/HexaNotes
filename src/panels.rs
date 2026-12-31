@@ -6,7 +6,7 @@ use crate::dialogs::Dialog;
 use crate::edit::{self, Line};
 use crate::markdown;
 use crate::platform::is_touch;
-use crate::store::{Notebook, Sort, Summary, View};
+use crate::store::{Notebook, Sort, Summary, View, tag_within};
 use crate::theme::{bold, shortcut};
 use chrono::{Datelike, Local, TimeZone};
 use eframe::egui::{
@@ -101,9 +101,24 @@ impl App {
             if self.sidebar.tags.is_empty() {
                 hint(ui, "Add tags at the top of a note");
             }
-            for (tag, count) in &self.sidebar.tags {
+            for (i, (tag, count)) in self.sidebar.tags.iter().enumerate() {
+                let inside = |outer: &str| tag.len() > outer.len() && tag_within(tag, outer);
+                if self.folded.iter().any(|f| inside(f)) {
+                    continue;
+                }
+                let holds = self.sidebar.tags.get(i + 1).is_some_and(|next| tag_within(&next.0, tag));
+                let folded = holds && self.folded.iter().any(|f| f.eq_ignore_ascii_case(tag));
                 let view = View::Tag(tag.clone());
-                let row = nav_row(ui, self.view == view, &format!("# {tag}"), *count);
+                let (deep, name) = (tag.matches('/').count(), tag.rsplit('/').next().unwrap_or(tag));
+                let row = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(deep.min(5) as f32 * 14.0);
+                    let row = nav_row(ui, matches!(&self.view, View::Tag(t) if t.eq_ignore_ascii_case(tag)), &format!("# {name}"), *count);
+                    if holds && fold_button(ui, &row, folded, name).clicked() {
+                        self.actions.push(Action::FoldTag(tag.clone()));
+                    }
+                    row
+                }).inner;
                 if row.clicked() {
                     self.actions.push(Action::Show(view));
                 }
@@ -877,13 +892,27 @@ fn one_line(text: &str, font_id: FontId, color: Color32, width: f32) -> LayoutJo
     job
 }
 
+/// An arrow at the end of a row, before its number, that shows or hides what is inside.
+fn fold_button(ui: &mut Ui, row: &Response, folded: bool, name: &str) -> Response {
+    let r = egui::Rect::from_center_size(row.rect.right_center() - vec2(44.0, 0.0), vec2(28.0, row.rect.height()));
+    let resp = ui.interact(r, row.id.with("fold"), Sense::click());
+    let what = if folded { "Show the tags inside" } else { "Hide the tags inside" };
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{what} {name}")));
+    let v = ui.visuals();
+    let c = if resp.hovered() || resp.has_focus() { v.strong_text_color() } else { v.weak_text_color() };
+    let (m, s) = (r.center(), 3.5);
+    let line = if folded { [vec2(-s / 2.0, -s), vec2(s / 2.0, 0.0), vec2(-s / 2.0, s)] } else { [vec2(-s, -s / 2.0), vec2(0.0, s / 2.0), vec2(s, -s / 2.0)] };
+    ui.painter().add(egui::Shape::line(line.map(|d| m + d).to_vec(), egui::Stroke::new(1.5, c)));
+    resp.on_hover_text(what)
+}
+
 fn nav_row(ui: &mut Ui, selected: bool, name: &str, count: i64) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), if is_touch() { 44.0 } else { 28.0 }), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
     let v = ui.visuals();
     highlight(ui, rect, 6, response.id, selected, &response, v.widgets.hovered.bg_fill);
     let color = if selected { v.strong_text_color() } else { v.text_color() };
-    let job = one_line(name, FontId::proportional(14.0), color, rect.width() - 52.0);
+    let job = one_line(name, FontId::proportional(14.0), color, rect.width() - 72.0);
     let galley = ui.painter().layout_job(job);
     let pos = rect.left_center() + vec2(10.0, -galley.size().y / 2.0);
     ui.painter().galley(pos, galley, color);

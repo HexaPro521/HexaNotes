@@ -114,6 +114,7 @@ pub struct Sidebar {
     pub pinned: i64,
     pub trash: i64,
     pub notebooks: Vec<Notebook>,
+    /// As a tree: `work` before `work/plans`. Notes with a tag inside another one count for both.
     pub tags: Vec<(String, i64)>,
 }
 
@@ -136,11 +137,33 @@ fn fts_query(input: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
-/// Trims a tag, drops leading `#`s and commas, and collapses whitespace.
+/// Trims a tag, drops leading `#`s and commas, and collapses whitespace. `/` puts a tag inside another one.
 pub fn clean_tag(raw: &str) -> Option<String> {
     let tag = raw.trim().trim_start_matches('#').replace([',', '[', ']'], " ");
-    let tag = tag.split_whitespace().collect::<Vec<_>>().join(" ");
+    let parts = tag.split('/').map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "));
+    let tag = parts.filter(|p| !p.is_empty()).collect::<Vec<_>>().join("/");
     (!tag.is_empty()).then_some(tag)
+}
+
+/// Whether a tag is another one or lies inside it.
+pub fn tag_within(tag: &str, outer: &str) -> bool {
+    tag.get(..outer.len()).is_some_and(|t| t.eq_ignore_ascii_case(outer)) && matches!(tag.as_bytes().get(outer.len()), None | Some(b'/'))
+}
+/// The same for the database.
+const WITHIN: &str = "(tag = ?1 OR substr(tag, 1, length(?1) + 1) = ?1 || '/' COLLATE NOCASE)";
+
+/// All tags as a tree, with those that only hold others, and how many notes each has.
+fn tag_tree(all: Vec<(i64, String)>) -> Vec<(String, i64)> {
+    use std::collections::{BTreeMap, HashSet};
+    let mut tree: BTreeMap<Vec<String>, (String, HashSet<i64>)> = BTreeMap::new();
+    for (note, tag) in all {
+        let ends = tag.match_indices('/').map(|(i, _)| i).chain([tag.len()]);
+        for path in ends.map(|i| &tag[..i]) {
+            let key = path.split('/').map(str::to_ascii_lowercase).collect();
+            tree.entry(key).or_insert_with(|| (path.to_owned(), HashSet::new())).1.insert(note);
+        }
+    }
+    tree.into_values().map(|(tag, notes)| (tag, notes.len() as i64)).collect()
 }
 
 impl Store {
@@ -300,9 +323,22 @@ impl Store {
         Ok(())
     }
 
-    /// Renames a tag in all notes, also in the Trash. If the new name is a tag already, the two become one.
+    /// Renames a tag in all notes, also in the Trash, along with the tags inside it. If the new name is a tag
+    /// already, the two become one.
     pub fn rename_tag(&self, old: &str, new: &str) -> Result<()> {
         let all = self.conn.unchecked_transaction()?;
+        let mut tags: Vec<String> = all.prepare(&format!("SELECT DISTINCT tag FROM note_tags WHERE {WITHIN}"))?.query_map([old], |r| r.get(0))?.collect::<Result<_>>()?;
+        // None may land on one that is still to be renamed.
+        tags.sort_by_key(String::len);
+        if new.len() > old.len() {
+            tags.reverse();
+        }
+        for tag in tags {
+            Self::rename_one(&all, &tag, &format!("{new}{}", &tag[old.len()..]))?;
+        }
+        all.commit()
+    }
+    fn rename_one(all: &Connection, old: &str, new: &str) -> Result<()> {
         if old.eq_ignore_ascii_case(new) {
             all.execute("UPDATE note_tags SET tag = ?2 WHERE tag = ?1", params![old, new])?;
         } else {
@@ -311,12 +347,12 @@ impl Store {
             // Notes that had both.
             all.execute("DELETE FROM note_tags WHERE tag = ?1", [old])?;
         }
-        all.commit()
+        Ok(())
     }
 
-    /// Takes a tag off all notes. The notes stay.
+    /// Takes a tag and those inside it off all notes. The notes stay.
     pub fn drop_tag(&self, tag: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM note_tags WHERE tag = ?1", [tag])?;
+        self.conn.execute(&format!("DELETE FROM note_tags WHERE {WITHIN}"), [tag])?;
         Ok(())
     }
 
@@ -378,8 +414,8 @@ impl Store {
                 args.push(Box::new(*id));
             }
             View::Tag(tag) => {
-                sql += " AND n.id IN (SELECT note_id FROM note_tags WHERE tag = ?)";
-                args.push(Box::new(tag.clone()));
+                sql += " AND n.id IN (SELECT note_id FROM note_tags WHERE tag = ? OR substr(tag, 1, length(?) + 1) = ? || '/' COLLATE NOCASE)";
+                (0..3).for_each(|_| args.push(Box::new(tag.clone())));
             }
         }
         if let Some(q) = query {
@@ -486,11 +522,10 @@ impl Store {
             .query_map([], |r| Ok(Notebook { id: r.get(0)?, name: r.get(1)?, count: r.get(2)? }))?
             .collect::<Result<_>>()?;
         let mut stmt = self.conn.prepare_cached(
-            "SELECT t.tag, count(*) FROM note_tags t JOIN notes n ON n.id = t.note_id
-             WHERE n.trashed = 0 GROUP BY t.tag ORDER BY t.tag",
+            "SELECT t.note_id, t.tag FROM note_tags t JOIN notes n ON n.id = t.note_id
+             WHERE n.trashed = 0 ORDER BY t.tag",
         )?;
-        let tags =
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+        let tags = tag_tree(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?);
         Ok(Sidebar { all, pinned, trash, notebooks, tags })
     }
 
@@ -540,6 +575,35 @@ fn summary(r: &Row) -> Result<Summary> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_inside_tags() {
+        assert_eq!(clean_tag(" #work / big  plans//x/ ").as_deref(), Some("work/big plans/x"));
+        assert!(clean_tag("/ /").is_none());
+        assert!(tag_within("Work/a", "work") && tag_within("work", "work") && !tag_within("workshop", "work") && !tag_within("wor", "work") && !tag_within("é", "a"));
+        let s = Store::in_memory();
+        let ids: Vec<i64> = ["work", "Work/plans", "work/plans/2027", "workshop", "home"].iter().map(|t| {
+            let id = s.create_note(None, t, "").unwrap();
+            s.add_tag(id, t).unwrap();
+            id
+        }).collect();
+        s.add_tag(ids[2], "work/plans").unwrap();
+        let tags = |s: &Store| s.sidebar().unwrap().tags.iter().map(|t| format!("{} {}", t.0.to_lowercase(), t.1)).collect::<Vec<_>>().join(", ");
+        assert_eq!(tags(&s), "home 1, work 3, work/plans 2, work/plans/2027 1, workshop 1");
+        let count = |tag: &str| s.list(&View::Tag(tag.into()), "", Sort::Title).unwrap().len();
+        assert_eq!((count("WORK"), count("work/plans"), count("work/plans/2027"), count("w_rk"), count("%")), (3, 2, 1, 0, 0));
+        // What is inside moves along, also deeper into the same tag and out again.
+        s.rename_tag("work", "work/plans").unwrap();
+        assert_eq!(tags(&s), "home 1, work 3, work/plans 3, work/plans/plans 2, work/plans/plans/2027 1, workshop 1");
+        s.rename_tag("work/plans", "work").unwrap();
+        assert_eq!(tags(&s), "home 1, work 3, work/plans 2, work/plans/2027 1, workshop 1");
+        // One that only holds others appears too, and two can become one.
+        s.rename_tag("home", "life/home").unwrap();
+        s.rename_tag("work/plans", "life").unwrap();
+        assert_eq!(tags(&s), "life 3, life/2027 1, life/home 1, work 1, workshop 1");
+        s.drop_tag("life").unwrap();
+        assert_eq!((tags(&s).as_str(), s.sidebar().unwrap().all), ("work 1, workshop 1", 5));
+    }
 
     fn ids(s: &Store, view: View, q: &str) -> Vec<i64> {
         s.list(&view, q, Sort::Title).unwrap().iter().map(|n| n.id).collect()

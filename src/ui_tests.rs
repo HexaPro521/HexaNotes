@@ -557,3 +557,30 @@ fn text_is_replaced_in_all_notes() {
     click(&mut ui, "Close");
     assert!(ui.state().dialog.is_none());
 }
+
+#[test]
+fn tags_fold_and_show_what_is_inside() {
+    let mut ui = start_with("tag-tree", true, |s| {
+        for t in ["work", "work/plans", "work/plans/2027", "home"] {
+            let id = s.create_note(None, &format!("About {t}"), "").unwrap();
+            s.add_tag(id, t).unwrap();
+        }
+    });
+    let titles = |ui: &Ui| ui.state().list.iter().map(|n| n.title.clone()).collect::<Vec<_>>();
+    click(&mut ui, "# work");
+    assert_eq!(titles(&ui).len(), 3);
+    ui.get_by_label("# 2027");
+    ui.run_steps(12);
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/ui");
+    std::fs::create_dir_all(&out).unwrap();
+    ui.render().unwrap().save(out.join("Tags.png")).unwrap();
+    click(&mut ui, "Hide the tags inside work");
+    assert!(ui.query_by_label("# plans").is_none() && ui.query_by_label("# 2027").is_none());
+    ui.get_by_label("# home");
+    // Folding does not change what is shown, and is remembered.
+    assert_eq!(titles(&ui).len(), 3);
+    assert_eq!(ui.state().store.setting("folded").as_deref(), Some("work"));
+    click(&mut ui, "Show the tags inside work");
+    click(&mut ui, "# plans");
+    assert_eq!(titles(&ui).len(), 2);
+}

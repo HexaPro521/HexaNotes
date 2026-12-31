@@ -3,7 +3,7 @@
 use crate::anim;
 use crate::app::{Action, App};
 use crate::panels::display_title;
-use crate::store::{Replaced, View, clean_tag};
+use crate::store::{Replaced, View, clean_tag, tag_within};
 use crate::theme::bold;
 use eframe::egui::{
     self, Align, Align2, Button, Context, Frame, Id, Key, Layout, Margin, Modal, Modifiers, RichText, TextEdit,
@@ -109,7 +109,8 @@ impl App {
             }
             Dialog::RenameTag { name, .. } => name_form(ui, "Rename tag in all notes", "Rename", name, "Tag", opened),
             Dialog::DropTag { tag } => {
-                let text = format!("“{tag}” is taken off all notes. The notes themselves stay.");
+                let inner = self.sidebar.tags.iter().any(|t| t.0.len() > tag.len() && tag_within(&t.0, tag));
+                let text = format!("“{tag}”{} taken off all notes. The notes themselves stay.", if inner { " and the tags inside it are" } else { " is" });
                 confirm(ui, "Remove this tag?", &text, "Remove tag")
             }
             Dialog::ReplaceAll(r) => return self.replace_all(ui, r, opened),
@@ -195,8 +196,15 @@ impl App {
 
     fn tag_changed(&mut self, old: &str, now: View) {
         self.reload_note();
-        if matches!(&self.view, View::Tag(t) if t.eq_ignore_ascii_case(old)) {
-            self.view = now;
+        let moved = match &self.view {
+            View::Tag(t) if tag_within(t, old) => Some(match &now {
+                View::Tag(new) => View::Tag(format!("{new}{}", &t[old.len()..])),
+                _ => now.clone(),
+            }),
+            _ => None,
+        };
+        if let Some(view) = moved {
+            self.view = view;
         }
         self.refresh();
     }

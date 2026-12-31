@@ -63,6 +63,8 @@ pub enum Action {
     Move(i64, Option<i64>),
     AddTag(String),
     RemoveTag(String),
+    /// Shows or hides the tags inside one.
+    FoldTag(String),
     Sort(Sort),
     Mode(Mode),
     Theme(ThemePreference),
@@ -141,6 +143,8 @@ pub struct App {
     /// The open note was just created and never touched; drop it if left empty.
     untouched: bool,
     pub tag_input: String,
+    /// Tags whose inner tags are hidden.
+    pub folded: Vec<String>,
     pub find: Find,
     /// Covers everything else while it is open.
     pub drawing: Option<crate::draw::Drawing>,
@@ -202,6 +206,7 @@ impl App {
             unsaved_since: None,
             untouched: false,
             tag_input: String::new(),
+            folded: store.setting("folded").map(|s| s.split(',').filter(|t| !t.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             find: Find::default(),
             drawing: None,
             dialog: None,
@@ -475,6 +480,15 @@ impl App {
                     let result = self.store.add_tag(note.id, &tag);
                     self.after_change(result);
                 }
+            }
+            Action::FoldTag(tag) => {
+                let n = self.folded.len();
+                self.folded.retain(|t| !t.eq_ignore_ascii_case(&tag));
+                if self.folded.len() == n {
+                    self.folded.push(tag);
+                }
+                let result = self.store.set_setting("folded", &self.folded.join(","));
+                self.check(result);
             }
             Action::RemoveTag(tag) => {
                 if let Some(note) = &self.note {
